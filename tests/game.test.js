@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { hit, hitAt, label, score, isDouble, MISS, point, ORDER, alternatives } from '../js/board.js';
+import { checkout } from '../js/checkout.js';
+import { X01, playerStats } from '../js/x01.js';
+
+const T20 = hit(20, 3), BULL = hit(25, 2), P = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+const miss = [MISS, MISS, MISS], max = [T20, T20, T20], out121 = [hit(17, 3), hit(20), BULL];
+
+test('Felder', () => {
+  assert.deepEqual(hitAt({ x: 0, y: -103 }), T20);
+  assert.deepEqual(hitAt({ x: 0, y: 166 }), hit(3, 2));
+  assert.deepEqual(hitAt({ x: 0, y: 0 }), BULL);
+  assert.deepEqual(hitAt({ x: 0, y: -171 }), MISS);
+  ORDER.forEach((n, i) => [-8.9, 8.9].forEach(o => assert.deepEqual(hitAt(point(i * 18 + o, 130)), hit(n))));
+  assert.deepEqual(alternatives({ x: 0, y: -98 })[0], T20);
+});
+
+test('Checkouts', () => {
+  const no = new Set([1, 159, 162, 163, 165, 166, 168, 169]);
+  for (let r = 1; r <= 180; r++) {
+    const c = checkout(r, 3);
+    if (r > 170 || no.has(r)) { assert.equal(c, null); continue; }
+    assert.equal(c.reduce((s, h) => s + score(h), 0), r);
+    assert.ok(isDouble(c.at(-1)));
+  }
+  const t = (r, d = 3) => checkout(r, d).map(label).join(' ');
+  assert.equal(t(170), 'T20 T20 Bull'); assert.equal(t(100), 'T20 D20'); assert.equal(t(60), '20 D20'); assert.equal(t(50, 1), 'Bull');
+});
+
+test('Bust, Checkout, Rückgängig, Statistik', () => {
+  let g = new X01(P, { startScore: 301, doubleOut: true, legsToWin: 2 });
+  g.commit(max); g.commit(miss);
+  assert.equal(g.evaluate([T20, T20]).result, 'bust');
+  assert.equal(g.evaluate([T20, hit(17, 3), hit(10)]).result, 'bust');
+  g.commit(out121);
+  assert.deepEqual([g.leg, g.current, g.remaining], [1, 1, [301, 301]]);
+  g.commit([hit(5)]); g.commit(max); g.commit(miss); g.commit(out121);
+  assert.equal(g.winner, 0);
+  const s = playerStats([{ game: g }], new Set(['a']));
+  assert.deepEqual([s.s180, s.highCheckout, s.bestLeg, s.wins, s.average], [2, 121, 6, 1, 150.5]);
+  const copy = X01.from(JSON.parse(JSON.stringify(g)));
+  assert.deepEqual(copy, g);
+  g = g.undone();
+  assert.deepEqual([g.winner, g.current, g.remaining], [null, 0, [121, 296]]);
+});

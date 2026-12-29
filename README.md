@@ -1,0 +1,43 @@
+# Dartblick
+
+Web-App, die Steeldarts mit der iPhone-Kamera erkennt und 301/501 zählt: allein, mit Freunden an einer Scheibe oder
+online mit Spielcode. Kamerabilder bleiben auf dem Handy, online werden nur Name und Punkte übertragen.
+
+## Installieren
+
+1. Den Link in **Safari** öffnen.
+2. Teilen > **Zum Home-Bildschirm**.
+3. Dartblick über das neue Icon starten und die Kamera erlauben.
+
+Neue Versionen kommen beim nächsten Start von selbst.
+
+## Veröffentlichen (einmal)
+
+Alle Dateien in ein öffentliches GitHub-Repository auf den Branch `main` legen, dann unter **Settings > Pages** als
+Quelle „Deploy from a branch“, `main` und `/ (root)` wählen. Der Link lautet `https://NAME.github.io/REPOSITORY/`.
+
+## Online-Spiele einrichten (einmal für alle)
+
+1. Bei [Supabase](https://supabase.com) ein kostenloses Projekt anlegen.
+2. Im **SQL Editor** den Inhalt von `supabase/schema.sql` ausführen.
+3. Unter **Authentication > Sign In / Providers** „Allow anonymous sign-ins“ einschalten.
+4. In `config.js` die Projekt-URL (`https://….supabase.co`) und den *Publishable Key* eintragen.
+   Niemals den *Secret Key*: Die Datei ist öffentlich.
+
+Kostenlose Supabase-Projekte pausieren nach etwa einer Woche ohne Nutzung und lassen sich im Dashboard wieder starten.
+
+## Kamera aufstellen
+
+- iPhone hochkant auf ein stabiles Stativ, etwa 80 cm bis 1 m entfernt, **seitlich** rund 45° versetzt, auf Höhe des Bulls.
+- Nicht von unten oder oben: Dann liegen Pfeil und Schatten auf einer Linie.
+- Gleichmäßiges Licht, am besten ein Lichtring um die Scheibe.
+- Die Scheibe möglichst groß ins Bild holen, dann die vier Punkte sorgfältig auf die Drähte ziehen.
+- Das Stativ danach nicht mehr bewegen.
+
+Gelbe Darts sind unsicher, darunter stehen die wahrscheinlichsten Alternativen. Sind alle Darts gezogen, wird die
+Aufnahme übernommen. Bouncer sieht die Kamera nicht, sie zählen 0.
+
+## Aufbau
+
+Reines HTML, CSS und JavaScript ohne Build-Schritt. `js/detector.js` erkennt die Darts, `js/x01.js` kennt die Regeln,
+`js/match.js` steuert das Spiel. Tests mit simulierten Kamerabildern: `npm test` (Node 22 oder neuer, dauert ein paar Minuten).
