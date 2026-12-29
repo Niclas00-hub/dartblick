@@ -31,13 +31,16 @@ Kostenlose Supabase-Projekte pausieren nach etwa einer Woche ohne Nutzung und la
 - iPhone hochkant auf ein stabiles Stativ, etwa 80 cm bis 1 m entfernt, **seitlich** rund 45° versetzt, auf Höhe des Bulls.
 - Nicht von unten oder oben: Dann liegen Pfeil und Schatten auf einer Linie.
 - Gleichmäßiges Licht, am besten ein Lichtring um die Scheibe.
-- Die Scheibe möglichst groß ins Bild holen, dann die vier Punkte sorgfältig auf die Drähte ziehen.
-- Das Stativ danach nicht mehr bewegen.
+- Die Scheibe möglichst groß ins Bild holen. Die App findet sie selbst, du bestätigst nur die Linien.
+- Sitzt die 20 falsch, „Zahlen drehen“ tippen. Klappt die Suche nicht, geht es auch von Hand.
+
+Wackelt die Kamera beim Spielen, rechnet die App das heraus. Wird das Stativ verschoben, sucht sie die Scheibe neu.
 
 Gelbe Darts sind unsicher, darunter stehen die wahrscheinlichsten Alternativen. Sind alle Darts gezogen, wird die
 Aufnahme übernommen. Bouncer sieht die Kamera nicht, sie zählen 0.
 
 ## Aufbau
 
-Reines HTML, CSS und JavaScript ohne Build-Schritt. `js/detector.js` erkennt die Darts, `js/x01.js` kennt die Regeln,
+Reines HTML, CSS und JavaScript ohne Build-Schritt. `js/finder.js` findet die Scheibe,
+`js/align.js` verfolgt sie, `js/detector.js` erkennt die Darts, `js/x01.js` kennt die Regeln,
 `js/match.js` steuert das Spiel. Tests mit simulierten Kamerabildern: `npm test` (Node 22 oder neuer, dauert ein paar Minuten).

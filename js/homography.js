@@ -33,8 +33,8 @@ export function cropped(m, ox, oy, s) {
     (m[3] - oy * m[6]) * s, (m[4] - oy * m[7]) * s, (m[5] - oy * m[8]) * s, m[6], m[7], m[8]];
 }
 
-// Browser nennen die Brennweite nicht. Sie folgt aus der Verzerrung der Scheibe, ist bei kleinen
-// Fehlern aber empfindlich. Handy-Hauptkameras liegen eng beieinander, das begrenzt sie sinnvoll.
+// Browser nennen die Brennweite nicht. Sie folgt aus der perspektivischen Verzerrung der Scheibe. Gibt die nichts her
+// (fast frontal), gilt der übliche Wert einer Handy-Hauptkamera.
 function estimateFocal(m, cx, cy, long, zoom) {
   const c = i => [m[i] - cx * m[6 + i], m[3 + i] - cy * m[6 + i], m[6 + i]];
   const [a, b] = [c(0), c(1)];
@@ -43,7 +43,7 @@ function estimateFocal(m, cx, cy, long, zoom) {
   const x = -(A1 * W1 + A2 * W2) / (A1 * A1 + A2 * A2);
   const f = x > 0 ? 1 / Math.sqrt(x) : NaN;
   const usual = long * zoom;
-  return Number.isFinite(f) ? Math.min(0.9 * usual, Math.max(0.6 * usual, f)) : 0.73 * usual;
+  return Number.isFinite(f) ? Math.min(8 * usual, Math.max(0.6 * usual, f)) : 0.73 * usual;
 }
 
 // calibration: {points: 4x{x,y}, width, height, zoom}. null, wenn die Punkte keine Scheibe ergeben.

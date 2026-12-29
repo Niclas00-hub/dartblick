@@ -1,38 +1,26 @@
 import { hitAt, alternatives, distanceToWire } from './board.js';
-import { apply } from './homography.js';
+import { Tracker } from './align.js';
+import { refineBoard } from './finder.js';
 
 // Entzerrte Draufsicht: alle Schwellen gelten in mm, unabhängig von Kamera und Abstand.
 export const N = 580, MM = 0.8;
 const C = (N - 1) / 2;
 const toBoard = (x, y) => ({ x: (x - C) * MM, y: (y - C) * MM });
 
-export class Rectifier {
-  constructor(m, width, height) {
-    this.index = new Int32Array(N * N).fill(-1);
-    this.fx = new Float32Array(N * N);
-    this.fy = new Float32Array(N * N);
-    this.width = width;
-    for (let y = 0, i = 0; y < N; y++) {
-      for (let x = 0; x < N; x++, i++) {
-        const b = toBoard(x, y), p = apply(m, b.x, b.y);
-        if (!(p.x >= 0 && p.y >= 0 && p.x < width - 1 && p.y < height - 1)) continue;
-        const ix = Math.floor(p.x), iy = Math.floor(p.y);
-        this.index[i] = iy * width + ix;
-        this.fx[i] = p.x - ix;
-        this.fy[i] = p.y - iy;
-      }
+// Rechnet den Kameraausschnitt in die Draufsicht um. 0 heißt: liegt außerhalb des Bilds.
+export function rectify({ data, w, h }, H) {
+  const out = new Uint8Array(N * N);
+  for (let y = 0, i = 0; y < N; y++) {
+    const by = (y - C) * MM;
+    let X = H[0] * -C * MM + H[1] * by + H[2], Y = H[3] * -C * MM + H[4] * by + H[5], W = H[6] * -C * MM + H[7] * by + H[8];
+    for (let x = 0; x < N; x++, i++, X += H[0] * MM, Y += H[3] * MM, W += H[6] * MM) {
+      const px = X / W, py = Y / W;
+      if (!(px >= 0 && py >= 0 && px < w - 1 && py < h - 1)) continue;
+      const ix = px | 0, iy = py | 0, a = px - ix, b = py - iy, k = iy * w + ix;
+      out[i] = Math.max(1, (data[k] * (1 - a) + data[k + 1] * a) * (1 - b) + (data[k + w] * (1 - a) + data[k + w + 1] * a) * b);
     }
   }
-  rectify(luma) {
-    const out = new Uint8Array(N * N), { index, fx, fy, width: w } = this;
-    for (let i = 0; i < out.length; i++) {
-      const k = index[i];
-      if (k < 0) continue;
-      const a = fx[i], b = fy[i];
-      out[i] = (luma[k] * (1 - a) + luma[k + 1] * a) * (1 - b) + (luma[k + w] * (1 - a) + luma[k + w + 1] * a) * b;
-    }
-    return out;
-  }
+  return out;
 }
 
 // Das Handy regelt die Belichtung selbst nach. Je Helligkeitsstufe wird deshalb die übliche Änderung
@@ -41,6 +29,7 @@ function exposureShift(a, b) {
   const BINS = 8, hist = Array.from({ length: BINS }, () => new Int32Array(511)), count = new Int32Array(BINS), mean = new Float64Array(BINS);
   let total = 0;
   for (let i = 0; i < a.length; i += 5) {
+    if (!a[i] || !b[i]) continue;
     const k = a[i] >> 5;
     hist[k][b[i] - a[i] + 255]++; count[k]++; mean[k] += a[i]; total++;
   }
@@ -65,15 +54,28 @@ function exposureShift(a, b) {
   return lut;
 }
 
+const EDGE = 0.1, WEAK = 2.5, GAP = 5, TIP = 2.2;
+
 export class Difference {
   constructor(a, b) {
     const shift = exposureShift(a, b), raw = new Float32Array(N * N), v = new Float32Array(N * N);
-    for (let i = 0; i < raw.length; i++) raw[i] = b[i] - a[i] - shift[a[i]];
+    for (let i = 0; i < raw.length; i++) raw[i] = a[i] && b[i] ? b[i] - a[i] - shift[a[i]] : 0;
     for (let y = 1; y < N - 1; y++) {
       for (let x = 1; x < N - 1; x++) {
         const i = y * N + x;
         v[i] = Math.abs(raw[i] * 4 + (raw[i - 1] + raw[i + 1] + raw[i - N] + raw[i + N]) * 2
           + raw[i - N - 1] + raw[i - N + 1] + raw[i + N - 1] + raw[i + N + 1]) / 16;
+      }
+    }
+    this.smooth = Float32Array.from(v);
+    // An Kanten der Scheibe reicht ein winziger Versatz für einen Unterschied, dort gilt mehr Spielraum.
+    for (let y = 1; y < N - 1; y++) {
+      for (let x = 1; x < N - 1; x++) {
+        const i = y * N + x;
+        if (v[i] < 6) continue;
+        let lo = 255, hi = 0;
+        for (const j of [i, i - 1, i + 1, i - N, i + N, i - N - 1, i - N + 1, i + N - 1, i + N + 1]) { if (a[j] < lo) lo = a[j]; if (a[j] > hi) hi = a[j]; }
+        v[i] = Math.max(0, v[i] - (hi - lo) * EDGE);
       }
     }
     this.before = a; this.after = b; this.values = v; this.raw = raw;
@@ -82,7 +84,8 @@ export class Difference {
     for (let i = 0; i < v.length; i += 7) { levels[Math.min(2047, v[i] * 8 | 0)]++; m++; }
     let sum = 0, k = 0;
     while ((sum += levels[k]) * 2 < m) k++;
-    this.threshold = Math.min(30, Math.max(12, (k + 1) / 8 * 8));
+    this.noise = Math.min(4, (k + 1) / 8); // typische Abweichung auf unveränderten Flächen
+    this.threshold = Math.min(30, Math.max(12, this.noise * 8));
     this.points = this.components(25);
     this.area = this.points.length * MM * MM;
   }
@@ -107,6 +110,13 @@ export class Difference {
   at(x, y) {
     x = Math.round(x); y = Math.round(y);
     return x < 0 || y < 0 || x >= N || y >= N ? 0 : this.values[y * N + x];
+  }
+  // Zwischen den Bildpunkten gemittelt und ohne Kantenspielraum, für schwache Spuren
+  soft(x, y) {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    if (ix < 0 || iy < 0 || ix >= N - 1 || iy >= N - 1) return 0;
+    const a = x - ix, b = y - iy, k = iy * N + ix, q = this.smooth;
+    return (q[k] * (1 - a) + q[k + 1] * a) * (1 - b) + (q[k + N] * (1 - a) + q[k + N + 1] * a) * b;
   }
   // Helligkeit nachher/vorher über 3x3 Punkte; null auf dunklem Grund.
   ratio(x, y) {
@@ -210,19 +220,21 @@ export class DartLocator {
       const t = (ox - cx) * nx + (oy - cy) * ny;
       ox = cx + nx * t; oy = cy + ny * t; ux = nx; uy = ny;
     }
-    // Entlang der Achse zum Ende der Spitze: dort fällt die Differenz auf die Hälfte ihres Werts.
-    const strength = t => {
-      let m = 0;
-      for (let o = -1.5; o <= 1.5; o += 0.75) m = Math.max(m, d.at(ox + ux * t - uy * o, oy + uy * t + ux * o));
-      return m;
-    };
-    const front = [];
-    for (let t = 1; t <= 9; t += 0.5) front.push(strength(t));
-    front.sort((a, b) => a - b);
-    const low = Math.max(7, front[front.length >> 1] * 0.5);
-    let end = 5;
-    for (let t = end; t > end - 9;) { t -= 0.25; if (strength(t) > low) end = t; }
-    return toBoard(ox + ux * (end + 0.5), oy + uy * (end + 0.5));
+    // Entlang der Achse zum Ende der Spitze laufen. Eine graue Spitze hebt sich oft kaum ab. Deshalb zählt,
+    // ob die Achse über ein paar Millimeter gemittelt stärker abweicht als die Streifen links und rechts davon.
+    const line = (t, o) => d.soft(ox + ux * t - uy * o, oy + uy * t + ux * o);
+    const signal = t => (line(t, -0.7) + line(t, 0) + line(t, 0.7)) / 3 - Math.min(line(t, -5) + line(t, -6), line(t, 5) + line(t, 6)) / 2;
+    const STEP = 0.5, AHEAD = 70, values = [];
+    for (let t = 8; t >= -AHEAD; t -= STEP) values.push(signal(t));
+    const mean = (i, n) => { let v = 0; for (let k = 0; k < n; k++) v += values[Math.min(values.length - 1, i + k)]; return v / n; };
+    let end = 8, gap = 0;
+    for (let i = 0; i < values.length - 8 && gap <= GAP / STEP; i++) {
+      if (mean(i, 8) > d.noise * WEAK) { end = 8 - i * STEP; gap = 0; } else gap++;
+    }
+    // Genaues Ende: letzter Punkt im Fenster, der noch halb so stark ist wie die Spitze davor
+    const from = Math.round((8 - end) / STEP), level = Math.max(d.noise * 1.5, mean(Math.max(0, from), 8) * 0.5);
+    for (let i = Math.min(values.length - 1, from + 8); i >= Math.max(3, from); i--) if (values[i] > level && values[i - 1] > level && values[i - 2] > level && values[i - 3] > level) { end = 8 - i * STEP; break; }
+    return toBoard(ox + ux * (end + TIP), oy + uy * (end + TIP));
   }
 }
 
@@ -231,71 +243,105 @@ const SETTLE = 0.35, MIN_AREA = 70, MAX_AREA = 16000;
 // Wartet auf Ruhe und vergleicht dann mit dem letzten ruhigen Bild.
 // Ereignisse: {type:'dart', hit, alternatives, certain, tip}, {type:'unclear'}, {type:'cleared'}
 export class Detector {
-  constructor(m, width, height, foot, camHeight) {
-    this.rectifier = new Rectifier(m, width, height);
-    this.locator = new DartLocator(foot, camHeight);
+  constructor(m, foot, camHeight) {
     this.cells = null;
     this.reset();
+    this.aim(m, foot, camHeight);
+  }
+  // Neue Lage der Scheibe im Bild, zum Beispiel nach einem Stoß ans Stativ.
+  aim(m, foot, camHeight) {
+    this.start = m; this.tracker = null; this.lostSince = null; this.adopt = true;
+    this.locator = new DartLocator(foot, camHeight);
   }
   // Das nächste ruhige Bild gilt als leere Scheibe.
   reset() {
     this.reference = this.empty = null;
-    this.darts = 0; this.stillSince = null; this.checked = false; this.state = 'starting';
+    this.darts = 0; this.stillSince = null; this.checked = false; this.failedSince = null; this.state = 'starting';
   }
-  process(luma, time) {
-    const image = this.rectifier.rectify(luma);
-    if (this.moved(image)) {
+  // image: {data, w, h} mit der Helligkeit des Ausschnitts, time in Sekunden
+  process(image, time) {
+    // Zuerst das Wackeln der Kamera herausrechnen.
+    this.tracker ??= new Tracker(image, this.start);
+    const { ok, H } = this.tracker.track(image);
+    if (!ok) {
+      this.lostSince ??= time;
+      this.stillSince = null; this.checked = false; this.cells = null;
+      if (time - this.lostSince > 1) this.state = 'blocked';
+      // Noch kein Vergleichsbild: Vielleicht stand beim Start jemand davor, also neu ansetzen.
+      if (!this.reference && time - this.lostSince > 1) { this.tracker = null; this.lostSince = null; }
+      return null;
+    }
+    this.lostSince = null;
+    let view = rectify(image, H);
+    if (this.moved(view)) {
       this.stillSince = null; this.checked = false;
-      if (this.reference) this.state = 'moving';
+      this.state = this.reference ? 'moving' : 'starting';
       return null;
     }
     this.stillSince ??= time;
     if (time - this.stillSince < SETTLE) return null;
-    if (!this.reference) {
-      this.reference = this.empty = image;
+    if (!this.reference || this.adopt) {
+      this.adopt = false;
+      // Lage am Farbmuster der Scheibe nachjustieren, falls die Kamera seit dem Einmessen gewackelt hat.
+      const exact = image.rgba && refineBoard(image, H);
+      if (exact) view = rectify(image, exact);
+      this.tracker = new Tracker(image, exact || H); // scharfes, ruhiges Bild als Muster
+      this.cells = null;
+      if (!this.reference || !this.darts) this.empty = view;
+      this.reference = view;
       this.state = 'ready'; this.checked = true; this.refreshed = time;
       return null;
     }
     if (this.checked) {
       if (this.state === 'ready' && time - this.refreshed > 1) { // langsame Lichtänderung nachführen
         this.refreshed = time;
-        const d = new Difference(this.reference, image);
+        const d = new Difference(this.reference, view);
         if (d.area < MIN_AREA / 3) {
-          this.reference = image;
-          if (!this.darts) this.empty = image;
+          this.reference = view;
+          if (!this.darts) this.empty = view;
         } else if (d.area > MIN_AREA) this.checked = false;
       } else if (this.state === 'blocked' && time - this.stillSince > 8) this.reset(); // Umgebung hat sich geändert
       return null;
     }
     this.checked = true; this.refreshed = time;
-    if (this.darts && new Difference(this.empty, image).area < MIN_AREA) {
-      this.reference = this.empty = image;
-      this.darts = 0; this.state = 'ready';
+    if (this.darts && new Difference(this.empty, view).area < MIN_AREA) {
+      this.reference = this.empty = view;
+      this.darts = 0; this.state = 'ready'; this.failedSince = null;
       return { type: 'cleared' };
     }
-    const d = new Difference(this.reference, image);
-    if (d.area < MIN_AREA) { this.state = 'ready'; return null; }
+    const d = new Difference(this.reference, view);
+    if (d.area < MIN_AREA) { this.state = 'ready'; this.failedSince = null; return null; }
     if (d.area > MAX_AREA) { this.state = 'blocked'; return null; }
     this.state = 'ready';
-    this.reference = image;
     if (this.darts) { // sieht die Stelle wieder leer aus, wurde ein Dart gezogen
-      const bare = new Difference(this.empty, image).raw;
-      if (d.points.filter(i => Math.abs(bare[i]) < 14).length > d.points.length * 0.7) return null;
+      const bare = new Difference(this.empty, view).raw;
+      if (d.points.filter(i => Math.abs(bare[i]) < 14).length > d.points.length * 0.7) { this.reference = view; return null; }
     }
-    this.darts++;
     const tip = this.locator.locate(d);
+    if (!tip) {
+      // Erst melden, wenn es bleibt: Eine Hand oder ein verwackeltes Bild ist gleich wieder weg.
+      this.failedSince ??= time;
+      if (time - this.failedSince < 1.2) { this.checked = false; return null; }
+    }
+    this.failedSince = null;
+    this.reference = view;
+    this.darts++;
     if (!tip) return { type: 'unclear' };
     return { type: 'dart', tip, hit: hitAt(tip), alternatives: alternatives(tip).slice(0, 3), certain: distanceToWire(tip) >= 2 };
   }
   // Grobe Zellen (4x4 Punkte) mitteln das Rauschen heraus.
   moved(image) {
     const c = N / 4, cells = new Int32Array(c * c);
-    for (let y = 0, i = 0; y < N; y++) for (let x = 0, row = (y >> 2) * c; x < N; x++, i++) cells[row + (x >> 2)] += image[i];
+    for (let y = 0, i = 0; y < N; y++) for (let x = 0, row = (y >> 2) * c; x < N; x++, i++) cells[row + (x >> 2)] += image[i] || -1e6;
     const old = this.cells;
     this.cells = cells;
     if (!old) return true;
     let changed = 0;
-    for (let i = 0; i < cells.length; i++) if (Math.abs(cells[i] - old[i]) > 128) changed++;
-    return changed > 8;
+    for (let i = c; i < cells.length - c; i++) {
+      if (cells[i] < 0 || old[i] < 0) continue; // am Bildrand
+      const edge = Math.abs(old[i + 1] - old[i - 1]) + Math.abs(old[i + c] - old[i - c]);
+      if (Math.abs(cells[i] - old[i]) > 128 + edge * 0.12) changed++;
+    }
+    return changed > 12;
   }
 }

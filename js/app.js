@@ -87,7 +87,7 @@ function local() {
 
 // ---------------------------------------------------------------- Spiel
 
-const STATES = { starting: 'Kamera liest die leere Scheibe', ready: 'Bereit', moving: 'Bewegung', blocked: 'Sicht verdeckt', rotated: 'Bild gedreht, bitte neu einmessen', failed: 'Erkennung gestoppt, App neu laden' };
+const STATES = { starting: 'Kamera liest die leere Scheibe', ready: 'Bereit', moving: 'Bewegung', blocked: 'Sicht verdeckt', rotated: 'Bild gedreht, bitte Spiel neu starten', failed: 'Erkennung gestoppt, App neu laden' };
 
 async function play(options) {
   show('');

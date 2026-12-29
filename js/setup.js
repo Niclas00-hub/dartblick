@@ -1,6 +1,7 @@
 import { CAL_ANGLES, CAL_LABELS, RINGS, R, point } from './board.js';
 import { calibrate, apply } from './homography.js';
 import { settings, saveSettings } from './store.js';
+import { turn } from './camera.js';
 
 const AMBER = '#fab840';
 
@@ -24,60 +25,73 @@ function hintFor(cal) {
   return '';
 }
 
-// Kamera ausrichten und einmessen. Gibt die Kalibrierung zurück, oder null für „ohne Kamera".
+function drawNumbers(ctx, m, view, size) {
+  ctx.font = `700 ${size}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const [i, n] of [[0, 20], [5, 6], [10, 3], [15, 11]]) {
+    const q = point(i * 18, 200), p = view(apply(m, q.x, q.y));
+    ctx.fillStyle = 'rgba(0,0,0,.75)'; ctx.beginPath(); ctx.arc(p.x, p.y, size * 0.85, 0, 7); ctx.fill();
+    ctx.fillStyle = AMBER; ctx.fillText(n, p.x, p.y);
+  }
+}
+
+// Kamera ausrichten; die Scheibe wird live gesucht und nur noch bestätigt.
+// Gibt die Einmessung zurück, oder null für „ohne Kamera".
 export function setupCamera(root, camera) {
   return new Promise(resolve => {
-    let saved = settings.calibration;
-    const done = result => { window.removeEventListener('resize', overlay); resolve(result); };
+    let found = null, turns = 0, view = 0; // view steigt bei jedem Wechsel der Ansicht
+    const done = result => { view++; window.removeEventListener('resize', overlay); resolve(result); };
+    const $ = q => root.querySelector(q);
 
     function overlay() {
-      const canvas = root.querySelector('#overlay'), { width, height } = camera.size;
+      const canvas = $('#overlay'), { width, height } = camera.size;
       if (!canvas || !width) return;
-      const box = canvas.parentElement;
-      box.style.setProperty('--r', width / height);
+      canvas.parentElement.style.setProperty('--r', width / height);
       const d = devicePixelRatio, w = canvas.clientWidth;
       canvas.width = w * d; canvas.height = canvas.clientHeight * d;
-      const cal = saved && Math.abs(width / height - saved.width / saved.height) < 0.01 && calibrate(saved);
-      if (cal) drawRings(canvas.getContext('2d'), cal.m, p => ({ x: p.x * w * d / saved.width, y: p.y * w * d / saved.width }), 1.2 * d);
+      const cal = found && found.width === width && calibrate(found);
+      if (!cal) return;
+      const ctx = canvas.getContext('2d'), k = w * d / width, to = p => ({ x: p.x * k, y: p.y * k });
+      drawRings(ctx, cal.m, to, 1.2 * d);
+      drawNumbers(ctx, cal.m, to, 13 * d);
     }
 
     function align() {
+      const at = ++view;
+      found = null;
       root.innerHTML = `
-        <h1>${saved ? 'Passen die Linien noch?' : 'Kamera ausrichten'}</h1>
-        <p>${saved ? 'Liegen die Linien auf den Drähten, kann es losgehen. Sonst miss die Scheibe neu ein. Es dürfen keine Darts stecken.'
-          : 'Stell das iPhone seitlich versetzt auf, etwa 45° zur Scheibe und auf Höhe des Bulls. Die Scheibe soll das Bild möglichst füllen.'}</p>
+        <h1 id="title">Suche die Scheibe …</h1>
+        <p id="text">Stell das iPhone seitlich versetzt auf, etwa 45° zur Scheibe und auf Höhe des Bulls. Die Scheibe soll das Bild möglichst füllen.</p>
         <div class="view" id="view"><canvas id="overlay"></canvas></div>
-        <p class="warn" id="err" hidden></p>
+        <p class="warn" id="hint" hidden></p>
         <label class="zoom" hidden>Zoom <input type="range" step="0.1"></label>
         <div class="stack">
-          ${saved ? '<button class="go" id="ok" disabled>Passt, los geht’s</button><button id="again" disabled>Neu einmessen</button>'
-            : '<button class="go" id="measure" disabled>Scheibe einmessen</button>'}
-          <button class="link" id="skip">Ohne Kamera spielen</button>
+          <button class="go" id="ok" disabled>Passt, los geht’s</button>
+          <button id="turn" disabled>Die 20 sitzt falsch: Zahlen drehen</button>
+          <div class="row"><button class="link" id="manual" disabled>Von Hand</button><button class="link" id="skip">Ohne Kamera</button></div>
         </div>`;
-      root.querySelector('#view').prepend(camera.video);
-      root.querySelector('#skip').onclick = () => done(null);
-      root.querySelector('#ok')?.addEventListener('click', () => done(saved));
-      root.querySelector('#again')?.addEventListener('click', () => { saved = null; align(); });
-      root.querySelector('#measure')?.addEventListener('click', measure);
-      if (camera.live) ready(); else {
-        if (saved) camera.zoom = saved.zoom;
-        camera.start().then(ready, e => {
-          const box = root.querySelector('#err');
-          if (!box) return;
-          box.hidden = false;
-          box.textContent = e.name === 'NotAllowedError'
+      $('#view').prepend(camera.video);
+      $('#skip').onclick = () => done(null);
+      $('#ok').onclick = () => { settings.calibration = found; saveSettings(); done(found); };
+      $('#turn').onclick = () => { turns = (turns + 1) % 10; found = turn(found, 1); overlay(); };
+      $('#manual').onclick = measure;
+      if (camera.live) ready(at); else {
+        camera.start().then(() => ready(at), e => {
+          if (at !== view) return;
+          $('#title').textContent = 'Kein Kamerabild';
+          warn(e.name === 'NotAllowedError'
             ? 'Die Kamera ist gesperrt. Erlaube sie in den iPhone-Einstellungen unter Safari > Kamera und öffne die App neu.'
-            : e.message || 'Die Kamera lässt sich nicht öffnen.';
+            : e.message || 'Die Kamera lässt sich nicht öffnen.');
         });
       }
     }
+    function warn(text) { const el = $('#hint'); el.textContent = text; el.hidden = !text; }
 
-    function ready() {
-      if (!root.querySelector('#overlay')) return;
+    async function ready(at) {
+      if (at !== view) return;
       camera.video.play().catch(() => {});
-      root.querySelectorAll('button').forEach(b => { b.disabled = false; });
-      const range = camera.zoomRange, label = root.querySelector('.zoom');
-      if (range && !saved) {
+      $('#manual').disabled = false;
+      const range = camera.zoomRange, label = $('.zoom');
+      if (range) {
         const input = label.querySelector('input');
         label.hidden = false;
         Object.assign(input, { min: range.min, max: range.max });
@@ -85,13 +99,30 @@ export function setupCamera(root, camera) {
         input.oninput = () => camera.setZoom(+input.value);
       }
       overlay();
+      let misses = 0;
+      while (at === view) {
+        const used = turns, hit = await camera.find().catch(e => { if (at === view) warn(e.message); return null; });
+        if (at !== view) return;
+        if (hit && used === turns) { found = turns ? turn(hit, turns) : hit; misses = 0; }
+        else if (!hit && ++misses > 3) found = null;
+        const cal = found && calibrate(found);
+        $('#title').textContent = cal ? 'Scheibe erkannt' : 'Suche die Scheibe …';
+        $('#text').textContent = cal ? 'Liegen die Linien auf den Drähten und die 20 oben richtig? Dann zieh alle Darts und leg los.'
+          : 'Stell das iPhone seitlich versetzt auf, etwa 45° zur Scheibe und auf Höhe des Bulls. Die Scheibe soll das Bild möglichst füllen.';
+        $('#ok').disabled = $('#turn').disabled = !cal;
+        warn(cal ? hintFor(cal) : misses > 12 ? 'Ich finde keine Scheibe mit roten und grünen Ringen. Geh näher ran, mach mehr Licht oder miss von Hand ein.' : '');
+        overlay();
+        await new Promise(r => setTimeout(r, 250));
+      }
     }
 
     function measure() {
       const image = camera.snapshot(), { width, height } = image;
       if (!width) return;
+      view++;
+      const start = [found, settings.calibration].find(q => q && q.width === width && q.height === height);
       const c = { x: width / 2, y: height / 2 }, r = Math.min(width, height) * 0.33;
-      const cal = { width, height, zoom: camera.zoom, points: CAL_ANGLES.map(a => { const p = point(a, r); return { x: c.x + p.x, y: c.y + p.y }; }) };
+      const cal = { width, height, zoom: camera.zoom, points: start ? start.points.map(p => ({ ...p })) : CAL_ANGLES.map(a => { const p = point(a, r); return { x: c.x + p.x, y: c.y + p.y }; }) };
       root.innerHTML = `
         <h1>Punkte auf die Drähte ziehen</h1>
         <p>Jeder Punkt gehört an die Außenkante des Doppelrings, genau auf den Draht zwischen den beiden Zahlen.</p>

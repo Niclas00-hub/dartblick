@@ -15,6 +15,7 @@ export class Scene {
   constructor(cam, focal, { w = 1080, h = 1920, light = [-500, -1500, -1200], shadow = 0.65 } = {}) {
     Object.assign(this, { cam, focal, w, h, light, shadow });
     this.r3 = unit(cam.map(v => -v)); this.r1 = unit(cross([0, 1, 0], this.r3)); this.r2 = cross(this.r3, this.r1);
+    this.hue = new Float32Array(w * h);
     this.board = this.drawBoard();
   }
   project(x, y, z) {
@@ -35,6 +36,7 @@ export class Scene {
           const f = hitAt(p), dark = ORDER.indexOf(f.number) % 2 === 0;
           v = f.number === 0 ? 28 : f.number === 25 ? (f.multiplier === 2 ? 85 : 95) : f.multiplier === 1 ? (dark ? 38 : 185) : dark ? 85 : 95;
           if (distanceToWire(p) < 0.6) v = 170;
+          else if (f.multiplier > 1 || f.number === 25) this.hue[y * w + x] += (f.number === 25 ? (f.multiplier === 2 ? 1 : -1) : dark ? 1 : -1) / 4;
         }
         sum += v;
       }
@@ -72,6 +74,35 @@ export class Scene {
     if (hand) for (let y = h * .3 | 0; y < h * .8; y++) for (let x = w * .25 | 0; x < w * .85; x++) img[y * w + x] = 150 + (x + y) % 17;
     return Uint8ClampedArray.from(img, v => 255 * (v / 255 * exposure) ** (1 / (1 + (exposure - 1) * .3)) + g.gauss() * noise);
   }
+}
+
+// Farbbild aus der Helligkeit, für die Suche nach der Scheibe
+export function colored(scene, gray) {
+  const out = new Uint8ClampedArray(gray.length * 4);
+  for (let i = 0; i < gray.length; i++) { const v = gray[i], c = scene.hue[i]; out.set([v + 70 * c, v - 45 * c, v - 25 * Math.abs(c), 255], i * 4); }
+  return out;
+}
+
+// Verwackelt einen Bildausschnitt: Verschiebung, Drehung und etwas Zoom um die Bildmitte. crop = {x, y, outW, outH, s}
+export function shaken(gray, w, h, crop, { dx = 0, dy = 0, rot = 0, zoom = 1, blur = 0 } = {}, hue = null) {
+  const data = new Uint8Array(crop.outW * crop.outH), rgba = hue && new Uint8ClampedArray(data.length * 4), c = Math.cos(rot) * zoom, s = Math.sin(rot) * zoom;
+  const steps = blur ? 5 : 1;
+  for (let y = 0, i = 0; y < crop.outH; y++) for (let x = 0; x < crop.outW; x++, i++) {
+    const px = x / crop.s + crop.x - w / 2, py = y / crop.s + crop.y - h / 2;
+    let sum = 0;
+    for (let k = 0; k < steps; k++) {
+      const f = steps > 1 ? (k / (steps - 1) - .5) * blur : 0;
+      const qx = Math.min(w - 2, Math.max(0, c * px - s * py + w / 2 + dx + f)), qy = Math.min(h - 2, Math.max(0, s * px + c * py + h / 2 + dy + f / 2));
+      const ix = qx | 0, iy = qy | 0, a = qx - ix, b = qy - iy, j = iy * w + ix;
+      sum += (gray[j] * (1 - a) + gray[j + 1] * a) * (1 - b) + (gray[j + w] * (1 - a) + gray[j + w + 1] * a) * b;
+    }
+    data[i] = sum / steps;
+    if (hue) {
+      const qx = Math.min(w - 1, Math.max(0, Math.round(c * px - s * py + w / 2 + dx))), qy = Math.min(h - 1, Math.max(0, Math.round(s * px + c * py + h / 2 + dy))), k = hue[qy * w + qx], v = data[i];
+      rgba.set([v + 70 * k, v - 45 * k, v - 25 * Math.abs(k), 255], i * 4);
+    }
+  }
+  return { data, w: crop.outW, h: crop.outH, ...(hue && { rgba }) };
 }
 
 export function randomDart(g, others) {

@@ -1,5 +1,7 @@
-import { calibrate, cropped, apply } from './homography.js';
-import { point } from './board.js';
+import { solve, apply } from './homography.js';
+import { CAL_POINTS } from './board.js';
+import { cropFor } from './crop.js';
+import { turned } from './align.js';
 
 const FRAME_MS = 110;
 
@@ -57,23 +59,63 @@ export class Camera {
     return c;
   }
 
+  // Sucht die Scheibe im aktuellen Bild. Gibt eine Einmessung oder null zurück.
+  async find() {
+    const { width, height } = this.size;
+    if (!this.live || !width || this.finding) return null;
+    this.finding = true;
+    const k = Math.min(1, 1280 / Math.max(width, height)), w = Math.round(width * k), h = Math.round(height * k);
+    this.findCanvas ??= document.createElement('canvas');
+    Object.assign(this.findCanvas, { width: w, height: h });
+    const ctx = this.findCanvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(this.video, 0, 0, w, h);
+    const pixels = ctx.getImageData(0, 0, w, h).data.buffer;
+    const finder = this.finder ??= new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    try {
+      const found = await new Promise((resolve, reject) => {
+        finder.onmessage = e => resolve(e.data.found);
+        finder.onerror = () => reject(new Error('Die Suche ist fehlgeschlagen.'));
+        this.cancelFind = () => resolve(null);
+        finder.postMessage({ type: 'find', pixels, w, h }, [pixels]);
+      });
+      return found && { points: found.points.map(p => ({ x: p.x / k, y: p.y / k })), width, height, zoom: this.zoom };
+    } finally { this.finding = false; }
+  }
+
   // calibration wie bei calibrate(); onEvent und onState bekommen die Ergebnisse.
   async detect(calibration, { onEvent, onState }) {
-    const run = ++this.run, cal = calibrate(calibration);
+    const run = ++this.run;
     this.worker?.terminate();
     const worker = this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    let busy = false, state = null, setup = null;
+    let busy = false, state = null, setup = null, blockedSince = 0;
     const report = s => { if (s !== state) onState(state = s); };
     report('starting');
     worker.onmessage = ({ data }) => {
       busy = false;
       if (run !== this.run) return;
-      if (data.state) report(data.state);
+      if (data.state) {
+        report(data.state);
+        if (data.state !== 'blocked') blockedSince = 0;
+        else if (!blockedSince) blockedSince = performance.now();
+        else if (performance.now() - blockedSince > 2500) { blockedSince = performance.now(); again(); }
+      }
       if (data.event) onEvent(data.event);
     };
     worker.onerror = () => { if (run === this.run) report('failed'); };
+    // Lange keine Sicht: Vielleicht wurde das Stativ verschoben, dann die Scheibe neu suchen.
+    const again = async () => {
+      const found = await this.find().catch(() => null);
+      if (!found || run !== this.run || !setup) return;
+      const next = nearestTurn(found, calibration), size = Math.hypot(next.points[0].x - next.points[2].x, next.points[0].y - next.points[2].y);
+      const shift = Math.max(...next.points.map((p, i) => { const q = calibration.points[i], k = next.width / calibration.width; return Math.hypot(p.x - q.x * k, p.y - q.y * k); }));
+      if (shift < size * 0.01) return; // steht noch richtig, es war nur jemand davor
+      const crop = cropFor(next, next.width, next.height);
+      if (!crop) return;
+      calibration = next; setup = crop;
+      worker.postMessage({ type: 'aim', m: crop.m, foot: crop.foot, camHeight: crop.camHeight });
+    };
     await this.lock(false);
-    await new Promise(r => setTimeout(r, 1500)); // Belichtung einpendeln lassen
+    await new Promise(r => setTimeout(r, 1000)); // Belichtung einpendeln lassen
     if (run !== this.run) return;
     await this.lock(true);
 
@@ -84,32 +126,18 @@ export class Camera {
       const { width, height } = this.size;
       if (!width) return;
       if (!setup || setup.width !== width || setup.height !== height) {
-        setup = this.prepare(cal, calibration, width, height);
+        setup = cropFor(calibration, width, height);
         if (!setup) { report('rotated'); return; }
-        worker.postMessage(setup.message);
+        worker.postMessage({ type: 'setup', m: setup.m, foot: setup.foot, camHeight: setup.camHeight });
       }
-      const { x, y, w, h, s } = setup;
-      this.canvas.width = Math.round(w * s); this.canvas.height = Math.round(h * s);
-      this.ctx.drawImage(this.video, x, y, w, h, 0, 0, this.canvas.width, this.canvas.height);
-      const pixels = this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height).data.buffer;
+      const { x, y, w, h, outW, outH } = setup;
+      this.canvas.width = outW; this.canvas.height = outH;
+      this.ctx.drawImage(this.video, x, y, w, h, 0, 0, outW, outH);
+      const pixels = this.ctx.getImageData(0, 0, outW, outH).data.buffer;
       busy = true;
-      worker.postMessage({ type: 'frame', pixels, time: performance.now() / 1000 }, [pixels]);
+      worker.postMessage({ type: 'frame', pixels, w: outW, h: outH, time: performance.now() / 1000 }, [pixels]);
     };
     tick();
-  }
-  // Nur der Bereich um die Scheibe wird gelesen. Das spart Zeit und nutzt trotzdem die volle Auflösung.
-  prepare(cal, c, width, height) {
-    if (!cal || Math.abs(width / height - c.width / c.height) > 0.01) return null;
-    const k = width / c.width, m = cropped(cal.m, 0, 0, k);
-    const edge = Array.from({ length: 36 }, (_, i) => { const p = point(i * 10, 236); return apply(m, p.x, p.y); });
-    const x = Math.max(0, Math.floor(Math.min(...edge.map(p => p.x)))), y = Math.max(0, Math.floor(Math.min(...edge.map(p => p.y))));
-    const w = Math.min(width, Math.ceil(Math.max(...edge.map(p => p.x)))) - x, h = Math.min(height, Math.ceil(Math.max(...edge.map(p => p.y)))) - y;
-    if (w < 50 || h < 50) return null;
-    const s = Math.min(1, 1000 / Math.max(w, h));
-    return {
-      width, height, x, y, w, h, s,
-      message: { type: 'setup', m: cropped(m, x, y, s), width: Math.round(w * s), height: Math.round(h * s), foot: cal.foot, camHeight: cal.height },
-    };
   }
   async reread() {
     await this.lock(false);
@@ -121,7 +149,21 @@ export class Camera {
     this.active = false; this.run++;
     document.removeEventListener('visibilitychange', this.onVisible);
     this.worker?.terminate(); this.worker = null;
+    this.cancelFind?.(); this.finder?.terminate(); this.finder = null;
     this.stream?.getTracks().forEach(t => t.stop());
     this.stream = null; this.video.srcObject = null;
   }
+}
+
+// Dreht die Zuordnung der Zahlen um steps * 36°.
+export function turn(calibration, steps) {
+  const H = turned(solve(CAL_POINTS, calibration.points), steps);
+  return { ...calibration, points: CAL_POINTS.map(p => apply(H, p.x, p.y)) };
+}
+// Das Farbmuster wiederholt sich alle 36°; nimmt die Drehung, die am besten zur bisherigen Lage passt.
+function nearestTurn(found, before) {
+  const c = q => ({ x: (q.points[0].x + q.points[2].x) / 2 / q.width, y: (q.points[0].y + q.points[2].y) / 2 / q.width });
+  const dir = q => { const m = c(q); return Math.atan2(q.points[0].y / q.width - m.y, q.points[0].x / q.width - m.x); };
+  const want = dir(before);
+  return Array.from({ length: 10 }, (_, k) => turn(found, k)).sort((a, b) => Math.cos(dir(b) - want) - Math.cos(dir(a) - want))[0];
 }

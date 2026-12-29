@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Scene, rng, randomDart } from './scene.js';
+import { Scene, rng, randomDart, colored, shaken } from './scene.js';
+import { cropFor } from '../js/crop.js';
+import { findBoard } from '../js/finder.js';
 import { calibrate, cropped, apply } from '../js/homography.js';
-import { point, hitAt, same } from '../js/board.js';
+import { point, hitAt, same, CAL_POINTS } from '../js/board.js';
 import { Detector } from '../js/detector.js';
 
 // Kameraposition in mm (rechts, unten, vor der Scheibe) und Brennweite in Pixeln.
@@ -28,15 +30,90 @@ test('Kameraposition trotz unbekannter Brennweite', () => {
   assert.equal(calibrate({ points: [1, 2, 3, 4].map(x => ({ x, y: x })), width: 10, height: 10 }), null);
 });
 
+test('Scheibe wird von allein gefunden', () => {
+  const g = rng(3);
+  for (const [name, cam, f] of SETUPS) {
+    const s = new Scene(cam, f), found = findBoard(colored(s, s.render([randomDart(g, [])], g)), s.w, s.h);
+    assert.ok(found, name);
+    const m = calibrate({ points: found.points, width: s.w, height: s.h }).m;
+    const errors = [];
+    for (let a = 0; a < 360; a += 30) for (const r of [60, 120, 170]) {
+      const p = point(a, r), q = apply(m, p.x, p.y), t = s.project(p.x, p.y, 0), u = s.project(p.x + 1, p.y, 0), v = s.project(p.x, p.y + 1, 0);
+      errors.push(Math.hypot(q.x - t.x, q.y - t.y) / Math.max(Math.hypot(u.x - t.x, u.y - t.y), Math.hypot(v.x - t.x, v.y - t.y)));
+    }
+    console.log(`${name}: gefunden, größte Abweichung ${Math.max(...errors).toFixed(2)} mm`);
+    assert.ok(Math.max(...errors) < 1.5, name);
+  }
+});
+
+// Drei Darts, dann ziehen; die Kamera wackelt dabei die ganze Zeit.
+for (const [label, amp] of [['leichtes Wackeln', 4], ['starkes Wackeln', 14]]) test(`simulierte Aufnahmen, ${label}`, () => {
+  const VISITS = +(process.env.VISITS ?? 5);
+  let all = 0, right = 0, reach = 0, missed = 0, wrong = 0, slow = 0;
+  for (const [name, cam, f, zoom] of [SETUPS[0], SETUPS[3], SETUPS[4]]) {
+    const s = new Scene(cam, f), g = rng(99), cal = s.calibration(0.5, g, zoom), crop = cropFor(cal, s.w, s.h);
+    const det = new Detector(crop.m, crop.foot, crop.camHeight);
+    let time = 0;
+    const feed = (img, n) => {
+      const ev = [];
+      for (let i = 0; i < n; i++) {
+        time += .11;
+        const t = time * 9, k = amp * (0.6 + 0.4 * Math.sin(time));
+        const e0 = performance.now();
+        const e = det.process(shaken(img, s.w, s.h, crop, { dx: Math.sin(t) * k + g.gauss() * amp / 8, dy: Math.sin(t * 1.7) * k * .7, rot: Math.sin(t * .6) * amp / 4000, zoom: 1 + Math.sin(t * .4) * amp / 6000, blur: amp / 6 }, s.hue), time);
+        slow = Math.max(slow, performance.now() - e0);
+        if (e) ev.push(e);
+      }
+      return ev;
+    };
+    assert.deepEqual(feed(s.render([], g), 12), [], name);
+    for (let v = 0; v < VISITS; v++) {
+      const darts = [];
+      for (let k = 0; k < 3; k++) {
+        darts.push(randomDart(g, darts));
+        const ev = feed(s.render(darts, g, { exposure: 1 + (g() - .5) * .1 }), 14), truth = hitAt(darts[k].tip);
+        all++;
+        if (!ev.length) missed++;
+        if (ev.length > 1) wrong++;
+        const ok = ev[0]?.type === 'dart' && same(ev[0].hit, truth);
+        right += ok; reach += ok || Boolean(ev[0]?.alternatives?.some(h => same(h, truth)));
+      }
+      assert.deepEqual(feed(s.render(darts, g, { hand: true }), 8), [], name);
+      assert.deepEqual(feed(s.render([], g), 14).map(e => e.type), ['cleared'], name);
+    }
+  }
+  console.log(`${label}: richtig ${right}/${all}, mit Vorschlägen ${reach}, übersehen ${missed}, doppelt gemeldet ${wrong}, längster Schritt ${slow | 0} ms`);
+  assert.ok(right / all > .7 && wrong === 0);
+});
+
+test('Stoß ans Stativ: verloren, neu gefunden, weiter', () => {
+  const s = new Scene([600, 60, -600], 1400), g = rng(5), crop = cropFor(s.calibration(0, g, 1), s.w, s.h), det = new Detector(crop.m, crop.foot, crop.camHeight);
+  let time = 0;
+  const feed = (img, how, n = 12, c = crop) => { const ev = []; for (let i = 0; i < n; i++) { time += .11; const e = det.process(shaken(img, s.w, s.h, c, how, s.hue), time); if (e) ev.push(e); } return ev; };
+  const d = randomDart(g, []);
+  assert.deepEqual(feed(s.render([], g)), []);
+  assert.equal(feed(s.render([d], g)).length, 1);
+  const bumped = { dx: 130, dy: -60 };
+  assert.deepEqual(feed(s.render([d], g), bumped, 24), []);
+  assert.equal(det.state, 'blocked');
+  const pts = s.calibration(0, g, 1);
+  pts.points = pts.points.map(p => ({ x: p.x - 130, y: p.y + 60 }));
+  const moved = cropFor(pts, s.w, s.h);
+  det.aim(moved.m, moved.foot, moved.camHeight);
+  assert.deepEqual(feed(s.render([d], g), bumped, 12, moved), []);
+  assert.equal(feed(s.render([d, { ...randomDart(g, [d]), tip: { x: -60, y: 60 } }], g), bumped, 12, moved)[0]?.type, 'dart');
+  assert.deepEqual(feed(s.render([], g), bumped, 12, moved).map(e => e.type), ['cleared']);
+});
+
 test('simulierte Aufnahmen mit nachregelnder Belichtung', () => {
   const VISITS = +(process.env.VISITS ?? 5);
   let all = 0, allRight = 0, allReach = 0;
   for (const [name, cam, f, zoom, counts] of SETUPS) {
-    const s = new Scene(cam, f), g = rng(4242), c = calibrate(s.calibration(1, g, zoom));
-    const det = new Detector(c.m, s.w, s.h, c.foot, c.height);
+    const s = new Scene(cam, f), g = rng(4242), crop = cropFor(s.calibration(1, g, zoom), s.w, s.h);
+    const det = new Detector(crop.m, crop.foot, crop.camHeight);
     let time = 0, right = 0, reach = 0, sure = 0, sureRight = 0, total = 0, ms = 0;
     const errors = [];
-    const feed = img => { const ev = []; for (let i = 0; i < 6; i++) { time += .1; const t = performance.now(), e = det.process(img, time); ms = Math.max(ms, performance.now() - t); if (e) ev.push(e); } return ev; };
+    const feed = full => { const img = shaken(full, s.w, s.h, crop, {}, s.hue), ev = []; for (let i = 0; i < 6; i++) { time += .1; const t = performance.now(), e = det.process(img, time); ms = Math.max(ms, performance.now() - t); if (e) ev.push(e); } return ev; };
     assert.deepEqual(feed(s.render([], g)), []);
     for (let v = 0; v < VISITS; v++) {
       const darts = [], ex = () => ({ exposure: 1 + (g() - .5) * .16 });
