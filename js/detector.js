@@ -420,16 +420,18 @@ export class DartLocator {
 }
 
 // Bildpunkte, an denen ein Dart die Scheibe deutlich verändert hat
-export function sampleOf(d) {
-  const strong = d.points.filter(i => d.values[i] > 35), step = Math.max(1, strong.length / 500);
-  const out = [];
-  for (let k = 0; k < strong.length; k += step) out.push(strong[k | 0]);
-  return out;
+// Bildpunkte eines steckenden Darts und wie stark er sich dort von der leeren Scheibe abhebt
+export function sampleOf(d, bare = d) {
+  const strong = d.points.filter(i => d.values[i] > 35 && bare.smooth[i] > 30), step = Math.max(1, strong.length / 500);
+  const at = [], level = [];
+  for (let k = 0; k < strong.length; k += step) { const i = strong[k | 0]; at.push(i); level.push(bare.smooth[i]); }
+  return { at, level };
 }
-export const gone = (points, bare) => points.filter(i => bare.smooth[i] < BARE).length > points.length * 0.65;
+const cleanAt = (bare, i, level = 0) => bare.smooth[i] < Math.max(BARE, level * 0.4);
+export const gone = ({ at, level }, bare) => at.filter((i, k) => cleanAt(bare, i, level[k])).length >= at.length * 0.65;
 
 const MIN_STRONG = 60, MAX_STRONG = 9000, BARE = 24;
-const SETTLE = 0.35, MAX_AREA = 16000;
+const SETTLE = 0.35, MAX_AREA = 16000, LEFT = 4;
 
 // Wartet auf Ruhe und vergleicht dann mit dem letzten ruhigen Bild.
 // Ereignisse: {type:'dart', hit, alternatives, certain, tip}, {type:'unclear'}, {type:'cleared'}
@@ -448,7 +450,7 @@ export class Detector {
   }
   // Das nächste ruhige Bild gilt als leere Scheibe.
   reset() {
-    this.reference = this.empty = null;
+    this.reference = this.empty = null; this.past = []; this.leftSince = null;
     this.stuck = []; this.stillSince = null; this.checked = false; this.failedSince = null; this.state = 'starting';
   }
   // image: {data, w, h} mit der Helligkeit des Ausschnitts, time in Sekunden
@@ -487,36 +489,48 @@ export class Detector {
     if (!this.reference || this.adopt) {
       // Zweiter Durchgang: gemitteltes Bild als Vergleich
       this.adopt = null;
-      if (!this.reference || !this.darts) this.empty = view;
+      if (!this.reference || !this.darts) this.setEmpty(view);
       this.reference = view;
       this.state = 'ready'; this.checked = true; this.refreshed = time;
       this.average = new Average();
-      return null;
+      // Während der verdeckten Sicht können die Darts gezogen worden sein.
+      return this.darts ? this.recheck(view, time) : null;
     }
+    return this.judge(view, time);
+  }
+
+  // Vergleicht ein ruhiges, gemitteltes Bild mit dem, was bisher bekannt ist.
+  judge(view, time) {
     if (this.checked) {
+      // Schatten und Belichtung ändern sich oft erst nach dem Ziehen: Solange Darts gemerkt sind, immer wieder nachsehen.
+      if (this.darts && time - this.refreshed > 1) {
+        const event = this.recheck(view, time);
+        if (event) return event;
+        if (this.state === 'blocked') { this.checked = false; this.refreshed = time; return null; }
+      }
       if (this.state === 'ready' && time - this.refreshed > 1) { // langsame Lichtänderung nachführen
         this.refreshed = time;
         const d = new Difference(this.reference, view);
         if (d.strong < MIN_STRONG) {
           this.reference = view;
-          if (!this.darts) this.empty = view;
+          if (!this.darts) this.setEmpty(view);
         } else this.checked = false;
       } else if (this.state === 'blocked' && !this.stuck.length && time - this.stillSince > 8) this.reset(); // Umgebung hat sich geändert
       return null;
     }
     this.checked = true; this.refreshed = time;
     const bare = this.stuck.length ? new Difference(this.empty, view) : null;
-    if (bare && this.pulled(bare)) {
-      this.reference = this.empty = view;
-      this.stuck = []; this.state = 'ready'; this.failedSince = null;
-      return { type: 'cleared' };
+    if (bare) {
+      const event = this.recheck(view, time, bare);
+      if (event) return event;
+      if (this.leftSince !== null) { this.checked = false; return null; } // erst klären, was da noch steckt
     }
     const d = new Difference(this.reference, view);
     if (d.area > MAX_AREA && d.strong > MAX_STRONG) { this.state = 'blocked'; return null; }
     this.state = 'ready';
     if (d.strong < MIN_STRONG) { // nichts, oder nur anderes Licht
       this.reference = view; this.failedSince = null;
-      if (!this.stuck.length) this.empty = view;
+      if (!this.stuck.length) this.setEmpty(view);
       return null;
     }
     // Sieht die Stelle wieder leer aus, wurde ein Dart gezogen; die übrigen stecken noch.
@@ -525,9 +539,9 @@ export class Detector {
       if (spots.filter(i => bare.smooth[i] < BARE).length > spots.length * 0.7) {
         this.stuck = this.stuck.filter(p => !gone(p, bare));
         this.reference = view; this.failedSince = null;
-        return null;
+        return this.stuck.length ? null : this.clear(view);
       }
-    }
+    } else if (this.unnoticed(d, view)) return this.clear(view);
     const tip = this.locator.locate(d);
     if (!tip) {
       // Erst melden, wenn es bleibt: Eine Hand oder ein verwackeltes Bild ist gleich wieder weg.
@@ -538,21 +552,46 @@ export class Detector {
     this.evidence = { from: this.reference, to: view }; // für die Testdaten
     this.reference = view;
     if (!tip && d.strong < MIN_STRONG * 5) return null; // zu wenig, um nach einem Dart zu fragen
-    this.stuck.push(sampleOf(d));
+    this.stuck.push(sampleOf(d, bare ?? d));
     if (!tip) return { type: 'unclear' };
     this.learn();
     return { type: 'dart', tip, hit: hitAt(tip), alternatives: alternatives(tip).slice(0, 3), certain: distanceToWire(tip) >= 2.5 && this.locator.last.seen > 0.6 };
   }
   get darts() { return this.stuck.length; }
 
+  clear(view) {
+    this.reference = view; this.setEmpty(view);
+    this.stuck = []; this.state = 'ready'; this.failedSince = this.leftSince = null;
+    return { type: 'cleared' };
+  }
+  // Frühere leere Scheiben bleiben als Vergleich erhalten, höchstens alle 5 Sekunden eine.
+  setEmpty(view) {
+    const now = performance.now();
+    if (this.empty && !(now - this.kept < 5000)) { this.past = [this.empty, ...this.past].slice(0, 3); this.kept = now; }
+    this.empty = view;
+  }
+
   // Sind alle bekannten Darts verschwunden? Jeder wird an seinen eigenen Bildpunkten geprüft,
   // damit Licht und Schatten auf der übrigen Scheibe keine Rolle spielen.
-  pulled(bare) {
-    if (bare.strong < MIN_STRONG) return true;
-    if (!this.stuck.every(p => gone(p, bare))) return false;
-    // Steckt woanders noch ein Pfeil, der nicht erkannt wurde?
-    const rest = this.locator.locate(bare), seen = this.locator.last;
-    return !(rest && Math.hypot(rest.x, rest.y) < 178 && seen.seen > 0.7 && seen.total > 24 && bare.strong > MIN_STRONG * 5);
+  recheck(view, time, bare = new Difference(this.empty, view)) {
+    if (bare.strong >= MIN_STRONG && !this.stuck.every(p => gone(p, bare))) { this.leftSince = null; return null; }
+    if (!this.other(bare)) return this.clear(view);
+    // Woanders steckt noch ein Pfeil: übersehen und gleich auch gezogen, oder schon der nächste Wurf.
+    this.leftSince ??= time;
+    if (time - this.leftSince < LEFT) return null;
+    this.reference = this.empty; this.stuck = []; this.leftSince = null; this.checked = false; this.state = 'ready';
+    return { type: 'cleared' };
+  }
+  pulled(bare) { return (bare.strong < MIN_STRONG || this.stuck.every(p => gone(p, bare))) && !this.other(bare); }
+  other(bare) {
+    if (bare.strong < MIN_STRONG * 5) return false;
+    const tip = this.locator.locate(bare), seen = this.locator.last;
+    return Boolean(tip && Math.hypot(tip.x, tip.y) < 178 && seen.seen > 0.7 && seen.total > 24);
+  }
+  // Ein Pfeil, der unbemerkt schon im Vergleichsbild steckte, wurde gezogen: Dann sieht die Stelle wieder aus wie früher.
+  unnoticed(d, view) {
+    const spots = d.points.filter(i => d.values[i] > 45);
+    return this.past.some(old => { const p = new Difference(old, view); return spots.filter(i => p.smooth[i] < BARE).length > spots.length * 0.7; });
   }
 
   // Jeder wirft andere Pfeile: Die sichtbare Spitzenlänge wird je Spieler aus klaren Würfen gelernt.

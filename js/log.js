@@ -3,7 +3,7 @@ import { label } from './board.js';
 // Merkt sich die letzten Würfe mit Vorher- und Nachher-Bild der Scheibe, damit sich die Erkennung verbessern lässt.
 // Alles bleibt auf dem Handy, bis man es selbst teilt.
 // RUN steigt mit jeder neuen Fassung der Erkennung; Würfe aus älteren Fassungen werden dann verworfen.
-const MAX = 40, SIZE = 580, RUN = 5;
+const MAX = 40, SIZE = 580, RUN = 6;
 const db = new Promise((ok, no) => {
   const r = indexedDB.open('dartblick', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('throws', { keyPath: 'id' });
@@ -43,7 +43,7 @@ export const correct = (id, truth) => later(async () => {
   const e = await run('readonly', s => s.get(id));
   if (e) await run('readwrite', s => s.put({ ...e, truth }));
 });
-export const summary = () => later(async () => { counts = await run('readonly', s => s.getAll()).then(a => a.filter(e => e.run === RUN)).then(a => ({ all: a.length, fixed: a.filter(e => e.truth && e.truth !== e.found).length })); }).then(() => counts);
+export const summary = () => later(async () => { counts = await run('readonly', s => s.getAll()).then(a => a.filter(e => e.run === RUN)).then(a => a.filter(e => e.kind !== 'next')).then(a => ({ all: a.length, fixed: a.filter(e => e.truth && e.truth !== e.found).length })); }).then(() => counts);
 let counts = { all: 0, fixed: 0 };
 
 export async function share() {

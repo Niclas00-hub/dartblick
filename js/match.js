@@ -77,6 +77,8 @@ export class Match {
   remove(i) { if (!this.sending) { if (this.live.entries[i]?.log) correct(this.live.entries[i].log, name(null)); this.live.remove(i); this.onChange(); } }
   next() {
     if (!this.canCommit) return;
+    // Von Hand weiter, obwohl die Kamera läuft: festhalten, was sie gerade sieht.
+    this.camera?.views().then(d => { if (d?.views) record(crypto.randomUUID(), d.views, { kind: 'next', found: null, tip: null, pose: d.pose }); });
     this.commit(this.live.finish());
     this.onChange();
   }

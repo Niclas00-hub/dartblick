@@ -26,6 +26,6 @@ onmessage = ({ data }) => {
     }
     postMessage({ event, state: detector?.state });
   } else if (data.type === 'views') {
-    postMessage({ views: detector?.empty && detector.latest ? { from: toRGB(detector.empty), to: toRGB(detector.latest) } : null, pose: detector && { foot: detector.locator.foot, height: detector.locator.height } });
+    postMessage({ views: detector?.empty && detector.latest ? { from: toRGB(detector.empty), to: toRGB(detector.latest) } : null, pose: detector && { foot: detector.locator.foot, height: detector.locator.height, stuck: detector.darts, state: detector.state } });
   }
 };

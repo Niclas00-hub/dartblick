@@ -93,7 +93,7 @@ export class Camera {
     const report = s => { if (s !== state) onState(state = s); };
     report('starting');
     worker.onmessage = ({ data }) => {
-      if ('views' in data) { this.gotViews?.(data); return; }
+      if ('views' in data) { for (const f of this.waiting ?? []) f(data); this.waiting = []; return; }
       busy = false;
       if (run !== this.run) return;
       if (data.state) {
@@ -158,7 +158,7 @@ export class Camera {
   views() {
     return new Promise(resolve => {
       if (!this.worker) { resolve(null); return; }
-      this.gotViews = resolve;
+      (this.waiting ??= []).push(resolve);
       setTimeout(() => resolve(null), 3000);
       this.worker.postMessage({ type: 'views' });
     });
