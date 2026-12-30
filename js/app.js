@@ -151,6 +151,7 @@ async function play(options) {
     dart: i => keypad(match, +i),
   };
   view = () => {
+    if (!match.game.finished) camera?.setPlayer(match.game.currentPlayer.id);
     $('#title').textContent = `${rules.startScore} · Leg ${match.game.leg + 1}`;
     const el = $('#play');
     el.innerHTML = playHTML(match, Boolean(camera));

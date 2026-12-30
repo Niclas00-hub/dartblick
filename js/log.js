@@ -48,7 +48,7 @@ let counts = { all: 0, fixed: 0 };
 export async function share() {
   await queue;
   const all = await run('readonly', s => s.getAll());
-  const file = new File([JSON.stringify({ version: 1, device: navigator.userAgent, throws: all })], 'dartblick-testdaten.json', { type: 'application/json' });
+  const file = new File([JSON.stringify({ version: 2, device: navigator.userAgent, throws: all })], 'dartblick-testdaten.json', { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = file.name; a.click();

@@ -87,6 +87,7 @@ export class Camera {
     const run = ++this.run;
     this.worker?.terminate();
     const worker = this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    if (this.player) worker.postMessage({ type: 'player', id: this.player });
     let busy = false, state = null, setup = null, blockedSince = 0;
     const report = s => { if (s !== state) onState(state = s); };
     report('starting');
@@ -139,6 +140,12 @@ export class Camera {
       worker.postMessage({ type: 'frame', pixels, w: outW, h: outH, time: performance.now() / 1000 }, [pixels]);
     };
     tick();
+  }
+  // Wer gerade wirft: Die Erkennung lernt je Spieler, wie lang die Stahlspitzen sind.
+  setPlayer(id) {
+    if (id === this.player) return;
+    this.player = id;
+    this.worker?.postMessage({ type: 'player', id });
   }
   // Leere Scheibe und letztes ruhiges Bild, wenn ein Dart übersehen wurde
   views() {

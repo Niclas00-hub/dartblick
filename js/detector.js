@@ -60,94 +60,110 @@ class Average {
   }
 }
 
-// Das Handy regelt die Belichtung selbst nach. Je Helligkeitsstufe wird deshalb die übliche Änderung
-// bestimmt und abgezogen; ein Dart ist zu klein, um diesen Mittelwert zu verschieben.
-function exposureShift(a, b, base) {
-  const BINS = 8, hist = Array.from({ length: BINS }, () => new Int32Array(511)), count = new Int32Array(BINS), mean = new Float64Array(BINS);
-  let total = 0;
-  for (let i = 0; i < a.length; i += 5) {
-    if (!a[i] || !b[i] || !base[i]) continue;
-    const k = Math.min(7, base[i] >> 5);
-    hist[k][Math.round(b[i] - a[i]) + 255]++; count[k]++; mean[k] += base[i]; total++;
-  }
-  const knots = [];
-  for (let k = 0; k < BINS; k++) {
-    if (count[k] < total * 0.04) continue;
-    let sum = 0, m = 0;
-    while ((sum += hist[k][m]) * 2 < count[k]) m++;
-    knots.push([mean[k] / count[k], Math.max(-35, Math.min(35, m - 255))]);
-  }
-  const lut = new Float32Array(256);
-  for (let v = 0; v < 256; v++) {
-    const j = knots.findIndex(q => q[0] >= v);
-    if (!knots.length) lut[v] = 0;
-    else if (j === 0) lut[v] = knots[0][1];
-    else if (j < 0) lut[v] = knots.at(-1)[1];
-    else {
-      const [p, q] = [knots[j - 1], knots[j]];
-      lut[v] = p[1] + (q[1] - p[1]) * (v - p[0]) / (q[0] - p[0]);
+// Sagt voraus, wie die alte Ansicht unter dem neuen Licht aussähe. Das Handy regelt Belichtung und Farbtemperatur
+// laufend nach, und wer davor steht, wirft Schatten. Erst global (Farbumrechnung), dann großflächig (Schattierung).
+const GRID = 10;
+function relight(from, to) {
+  const color = Boolean(from.u && to.u), K = color ? 9 : 3, n = N * N;
+  const row = (i, o) => { const l = from.l[i] / 128 - 1; o[0] = 1; o[1] = l; o[2] = l * l; if (color) { const u = (from.u[i] - 128) / 64, v = (from.v[i] - 128) / 64; o[3] = u; o[4] = v; o[5] = u * u; o[6] = v * v; o[7] = u * l; o[8] = v * l; } return o; };
+  const idx = [];
+  for (let i = 0; i < n; i += 67) if (from.l[i] && to.l[i]) idx.push(i);
+  const out = {}, x = new Float64Array(9);
+  for (const c of color ? ['l', 'u', 'v'] : ['l']) {
+    let q = null, scale = Infinity;
+    for (let pass = 0; pass < 6; pass++) {
+      const M = Array.from({ length: K }, () => new Float64Array(K + 1)), errors = [];
+      for (const i of idx) {
+        row(i, x);
+        let w = 1;
+        if (q) { let p = 0; for (let k = 0; k < K; k++) p += q[k] * x[k]; const e = to[c][i] - p; errors.push(Math.abs(e)); w = 1 / (1 + (e / scale) ** 2) ** 2; }
+        for (let r = 0; r < K; r++) { for (let k = 0; k < K; k++) M[r][k] += w * x[r] * x[k]; M[r][K] += w * x[r] * to[c][i]; }
+      }
+      const s = gauss(M, K);
+      if (!s) break;
+      q = s;
+      if (errors.length) { errors.sort((p, r) => p - r); scale = Math.max(3, errors[errors.length >> 1] * 3); } else scale = 25;
     }
+    const o = out[c] = new Float32Array(n);
+    if (!q) { o.set(from[c]); continue; }
+    const F = from.l, U = from.u, Q = from.v, [q0, q1, q2, q3, q4, q5, q6, q7, q8] = q;
+    if (color) for (let i = 0; i < n; i++) { const L = F[i]; if (!L) continue; const l = L / 128 - 1, u = (U[i] - 128) / 64, v = (Q[i] - 128) / 64; o[i] = q0 + l * (q1 + l * q2 + u * q7 + v * q8) + u * (q3 + u * q5) + v * (q4 + v * q6); }
+    else for (let i = 0; i < n; i++) { const L = F[i]; if (!L) continue; const l = L / 128 - 1; o[i] = q0 + l * (q1 + l * q2); }
   }
-  return lut;
-}
-
-const COLOR = 1, FLOOR = 12, EDGE = 0.1, AHEAD = 1.5, SIDE = 0.5, HULL = 0.5, LEVEL = 0.5, TIP = 0, SHADE = 0.06, MIN_TIP = 0;
-
-// Geglättete Abweichung eines Kanals, abzüglich der üblichen Änderung je Helligkeitsstufe
-function channelDifference(a, b, base, raw) {
-  const shift = exposureShift(a, b, base), out = new Float32Array(N * N);
-  for (let i = 0; i < raw.length; i++) raw[i] = base[i] && b[i] && a[i] ? b[i] - a[i] - shift[base[i] | 0] : 0;
-  for (let y = 1; y < N - 1; y++) {
-    for (let x = 1; x < N - 1; x++) {
-      const i = y * N + x;
-      out[i] = Math.abs(raw[i] * 4 + (raw[i - 1] + raw[i + 1] + raw[i - N] + raw[i + N]) * 2
-        + raw[i - N - 1] + raw[i - N + 1] + raw[i + N - 1] + raw[i + N + 1]) / 16;
-    }
+  // Schattierung: je Feld des Rasters der mittlere Helligkeitsfaktor, dazwischen weich überblendet
+  const size = N / GRID, gain = new Float32Array(GRID * GRID).fill(1), lists = Array.from({ length: GRID * GRID }, () => []);
+  for (let y = 1; y < N; y += 3) for (let x2 = 1; x2 < N; x2 += 3) {
+    const i = y * N + x2;
+    if (from.l[i] && to.l[i]) lists[(y / size | 0) * GRID + (x2 / size | 0)].push((to.l[i] + 8) / (Math.max(0, out.l[i]) + 8));
+  }
+  lists.forEach((l, i) => { if (l.length > 40) { l.sort((p, r) => p - r); gain[i] = Math.max(0.5, Math.min(2, l[l.length >> 1])); } });
+  for (let y = 0; y < N; y++) for (let x2 = 0; x2 < N; x2++) {
+    const i = y * N + x2;
+    if (!from.l[i]) continue;
+    const gx = Math.max(0, Math.min(GRID - 1.001, (x2 + 0.5) / size - 0.5)), gy = Math.max(0, Math.min(GRID - 1.001, (y + 0.5) / size - 0.5)), ix = gx | 0, iy = gy | 0, fx = gx - ix, fy = gy - iy, k = iy * GRID + ix;
+    const g = (gain[k] * (1 - fx) + gain[k + 1] * fx) * (1 - fy) + (gain[k + GRID] * (1 - fx) + gain[k + GRID + 1] * fx) * fy;
+    out.l[i] = Math.max(1, (Math.max(0, out.l[i]) + 8) * g - 8);
+    if (color) { out.u[i] = 128 + (out.u[i] - 128) * g; out.v[i] = 128 + (out.v[i] - 128) * g; }
   }
   return out;
 }
+function gauss(M, n) {
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    if (Math.abs(M[p][c]) < 1e-9) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k]; }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+}
+
+const COLOR = 1, FLOOR = 12, EDGE = 0.1;
 
 export class Difference {
   // from und to sind Ansichten aus rectify()
   constructor(from, to) {
-    const a = from.l, b = to.l, raw = new Float32Array(N * N), v = channelDifference(a, b, a, raw);
-    this.before = a; this.after = b; this.values = v; this.raw = raw;
-    const channels = from.u && to.u ? [a, from.u, from.v] : [a];
-    if (channels.length > 1) {
-      // Mehr Licht macht auch die Farben kräftiger, je nach Kamera verschieden stark. Alles zwischen
-      // „gleich geblieben“ und „voll mitgegangen“ gilt deshalb als unverändert.
-      const shift = exposureShift(a, b, a), gain = Float32Array.from(shift, (q, i) => i < 25 ? 1 : Math.max(0.6, Math.min(1.6, (i + q) / i)));
-      const nearest = (c, d) => {
-        const o = new Float32Array(c.length);
-        for (let i = 0; i < o.length; i++) { const p = c[i], q = 128 + (p - 128) * gain[a[i] | 0]; o[i] = Math.max(Math.min(p, q), Math.min(Math.max(p, q), d[i])); }
-        return o;
-      };
-      const cu = channelDifference(nearest(from.u, to.u), to.u, a, new Float32Array(N * N)), cv = channelDifference(nearest(from.v, to.v), to.v, a, new Float32Array(N * N));
-      for (let i = 0; i < v.length; i++) v[i] = Math.hypot(v[i], cu[i] * COLOR, cv[i] * COLOR);
+    const base = relight(from, to), channels = from.u && to.u ? ['l', 'u', 'v'] : ['l'], a = base.l, b = to.l;
+    this.before = a; this.after = b;
+    const v = this.values = new Float32Array(N * N), raws = channels.map(() => new Float32Array(N * N));
+    channels.forEach((c, k) => { const p = base[c], q = to[c], r = raws[k], f = k ? COLOR : 1; for (let i = 0; i < r.length; i++) if (from.l[i] && b[i]) r[i] = (q[i] - p[i]) * f; });
+    this.raw = raws[0];
+    for (const r of raws) {
+      for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+        const i = y * N + x;
+        const m = (r[i] * 4 + (r[i - 1] + r[i + 1] + r[i - N] + r[i + N]) * 2 + r[i - N - 1] + r[i - N + 1] + r[i + N - 1] + r[i + N + 1]) / 16;
+        v[i] += m * m;
+      }
     }
+    for (let i = 0; i < v.length; i++) v[i] = Math.sqrt(v[i]);
     this.smooth = Float32Array.from(v);
-    // An Kanten der Scheibe reicht ein winziger Versatz oder etwas Unschärfe für einen Unterschied. Wie viel das
-    // gerade ausmacht, zeigen die Kanten der ganzen Scheibe; ein Dart verdeckt davon nur einen kleinen Teil.
     // Der Rand des Kamerabilds wandert beim Wackeln, dort lässt sich nichts vergleichen.
-    const out = new Uint8Array(N * N);
+    const out = this.outside = new Uint8Array(N * N);
     for (let y = 0, i = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
-      if (a[i] && b[i]) continue;
+      if (from.l[i] && b[i]) continue;
+      out[i] = 1;
+      // Nur am Übergang zum gültigen Bereich muss der Rand verbreitert werden.
+      const inside = j => from.l[j] && b[j];
+      if (!((x > 0 && inside(i - 1)) || (x < N - 1 && inside(i + 1)) || (y > 0 && inside(i - N)) || (y < N - 1 && inside(i + N)))) continue;
       for (let r = Math.max(0, y - 3); r <= Math.min(N - 1, y + 3); r++) for (let c = Math.max(0, x - 3); c <= Math.min(N - 1, x + 3); c++) out[r * N + c] = 1;
     }
     for (let i = 0; i < v.length; i++) if (out[i]) v[i] = this.smooth[i] = 0;
-    const span = new Float32Array(N * N), share = new Int32Array(200);
+    // An Kanten der Scheibe reicht ein winziger Versatz oder etwas Unschärfe für einen Unterschied. Wie viel das
+    // gerade ausmacht, zeigen die Kanten der ganzen Scheibe; ein Dart verdeckt davon nur einen kleinen Teil.
+    const span = new Float32Array(N * N), share = new Int32Array(200), planes = channels.map(c => base[c]);
     let edges = 0;
     for (let y = 1; y < N - 1; y++) {
       for (let x = 1; x < N - 1; x++) {
         const i = y * N + x;
+        if (out[i] || (v[i] < 3 && (x + y * 2) % 5)) continue; // wo sich nichts tut, reicht eine Stichprobe
         let sum = 0;
-        for (const c of channels) {
+        for (const c of planes) {
           let lo = c[i], hi = lo;
           for (let r = i - N; r <= i + N; r += N) for (let j = r - 1; j <= r + 1; j++) { const q = c[j]; if (q < lo) lo = q; else if (q > hi) hi = q; }
           sum += (hi - lo) * (hi - lo);
         }
         span[i] = Math.sqrt(sum);
-        if (span[i] > 40 && a[i] && b[i]) { share[Math.min(199, v[i] / span[i] * 200 | 0)]++; edges++; }
+        if (span[i] > 40 && (x + y * 2) % 5 === 0) { share[Math.min(199, v[i] / span[i] * 200 | 0)]++; edges++; }
       }
     }
     let part = 0, at = 0;
@@ -157,12 +173,15 @@ export class Difference {
     for (let i = 0; i < v.length; i++) v[i] = Math.max(0, v[i] - span[i] * edge);
     const levels = new Int32Array(2048);
     let m = 0;
-    for (let i = 0; i < v.length; i += 7) { levels[Math.min(2047, v[i] * 8 | 0)]++; m++; }
+    for (let i = 0; i < v.length; i += 7) { if (out[i]) continue; levels[Math.min(2047, v[i] * 8 | 0)]++; m++; }
     let sum = 0, k = 0;
     while ((sum += levels[k]) * 2 < m) k++;
     this.noise = Math.min(4, (k + 1) / 8); // typische Abweichung auf unveränderten Flächen
     this.threshold = Math.min(30, Math.max(FLOOR, this.noise * 8));
     this.points = this.components(25);
+    // Licht und Schatten ändern viel Fläche, aber schwach. Ein Pfeil ändert viele Bildpunkte stark.
+    this.strong = 0;
+    for (const i of this.points) if (v[i] > 45) this.strong++;
     this.area = this.points.length * MM * MM;
   }
   // Zusammenhängende Gebiete über der Schwelle, kleine Flecken entfallen.
@@ -187,6 +206,7 @@ export class Difference {
     x = Math.round(x); y = Math.round(y);
     return x < 0 || y < 0 || x >= N || y >= N ? 0 : this.values[y * N + x];
   }
+  beyond(x, y) { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= N || y >= N || this.outside[y * N + x] === 1; }
   // Zwischen den Bildpunkten gemittelt und ohne Kantenspielraum, für schwache Spuren
   soft(x, y) {
     const ix = Math.floor(x), iy = Math.floor(y);
@@ -208,8 +228,14 @@ for (let x = -0.24; x <= 0.241; x += 0.08) for (let y = -0.45; y <= 0.151; y += 
 
 // Findet den Einstichpunkt. Weil die Kameraposition bekannt ist, lässt sich für jeden denkbaren Einstich
 // vorhersagen, wo Schaft und Flight erscheinen. Gesucht wird die Stelle, an der das am besten passt.
+const TIP_LENGTH = 17, TIP_SPREAD = 6; // sichtbare Stahlspitze in mm: breit angesetzt, wird je Spieler gelernt
+const AXIS = -30, LOW = 12, HIGH = 14, FRONT = 0.5, PRIOR = 1.5, CUT = 0.3, TIP = 1;
+
 export class DartLocator {
-  constructor(foot, height) { this.foot = foot; this.height = height; }
+  constructor(foot, height) {
+    this.foot = foot; this.height = height;
+    this.tipLength = TIP_LENGTH; this.tipSpread = TIP_SPREAD;
+  }
 
   // Punkt des Pfeils, l mm hinter der Spitze (tx,ty in mm), in Bildpunkten der Draufsicht.
   px(tx, ty, pose, l) {
@@ -238,83 +264,100 @@ export class DartLocator {
     let result = null;
     for (const c of kept) {
       if (c.score < kept[0].score * 0.7) break;
-      const r = this.sharpen(c, d), s = r.score + c.score * HULL;
-      if (r.score < MIN_TIP) continue; // sieht nicht nach einem Pfeil aus
-      if (!result || s > result.s) result = { s, raw: r.score, tip: r.tip };
+      const r = this.trace(c, d);
+      if (r && (!result || r.score + c.score > result.total)) result = { ...r, total: r.score + c.score };
     }
-    this.lastScore = result?.raw;
+    this.last = result;
     return result?.tip ?? null;
   }
 
-  // Sucht rund um eine Vermutung das Ende der Spitze: dahinter ein durchgehender Pfeil, daneben und davor nichts.
-  sharpen({ tip, pose }, d) {
-    const [x0, y0] = this.px(tip.x, tip.y, pose, 0), [x1, y1] = this.px(tip.x, tip.y, pose, 100);
-    const per = Math.hypot(x1 - x0, y1 - y0) / 100, base = Math.atan2(y1 - y0, x1 - x0); // Bildpunkte je mm Pfeil
-    const lo = Math.max(4, d.noise * 4), span = lo * 1.6;
-    const g = (x, y) => Math.min(1, Math.max(0, (d.soft(x, y) - lo) / span));
-    const rate = (x, y, a) => {
-      const ux = Math.cos(a), uy = Math.sin(a);
-      let s = 0;
-      for (let l = 1; l <= 24; l += 1.5) { const p = l * per; s += g(x + ux * p, y + uy * p); }             // Spitze: 16 Werte
-      for (let l = 28; l <= 72; l += 4) {                                                                    // Barrel: 12 Werte
-        const p = l * per, cx = x + ux * p, cy = y + uy * p;
-        s += 0.6 * Math.max(g(cx, cy), g(cx - uy * 2, cy + ux * 2), g(cx + uy * 2, cy - ux * 2));
+  // Verfolgt den Pfeil von hinten nach vorn: Achse aus Barrel und Schaft, dann der Anfang des dicken Barrels,
+  // dann das Ende der dünnen Stahlspitze davor.
+  trace({ tip, pose }, d) {
+    let [ox, oy] = this.px(tip.x, tip.y, pose, 0);
+    const [ex, ey] = this.px(tip.x, tip.y, pose, 75), reach = Math.hypot(ex - ox, ey - oy);
+    if (!(reach > 8)) return null;
+    let ux = (ex - ox) / reach, uy = (ey - oy) / reach;
+    // 1. Achse
+    for (let pass = 0; pass < 5; pass++) {
+      const band = [8, 7, 6, 5, 5][pass];
+      let w = 0, cx = 0, cy = 0, xx = 0, xy = 0, yy = 0;
+      const pts = [];
+      for (const i of d.points) {
+        const x = i % N, y = i / N | 0, rx = x - ox, ry = y - oy, t = rx * ux + ry * uy;
+        if (t < AXIS || t > reach || Math.abs(rx * uy - ry * ux) > band) continue;
+        const q = Math.min(d.values[i], 60);
+        pts.push([x, y, q]); w += q; cx += x * q; cy += y * q;
       }
-      for (let q = 2.5; q <= 10; q += 1.5) s -= AHEAD * g(x - ux * q, y - uy * q);
-      for (let l = 3; l <= 18; l += 3) {
-        const p = l * per, cx = x + ux * p, cy = y + uy * p;
-        s -= SIDE * (g(cx - uy * 4.5, cy + ux * 4.5) + g(cx + uy * 4.5, cy - ux * 4.5));
-      }
-      return s;
-    };
-    let best = { s: -Infinity };
-    const ux = Math.cos(base), uy = Math.sin(base);
-    const scan = (cx, cy, ca, along, side, turn, da, ds, dt) => {
-      const vx = Math.cos(ca), vy = Math.sin(ca);
-      for (let a = -turn; a <= turn + 1e-9; a += dt) for (let o = -side; o <= side + 1e-9; o += ds) for (let t = along[0]; t <= along[1]; t += da) {
-        const x = cx + vx * t - vy * o, y = cy + vy * t + vx * o, s = rate(x, y, ca + a);
-        if (s > best.s) best = { s, x, y, a: ca + a };
-      }
-    };
-    scan(x0, y0, base, [-45, 45], 6, 0.24, 2, 1, 0.06);
-    for (const f of [1, 0.4]) { const { x, y, a } = best; scan(x, y, a, [-2 * f, 2 * f], 1 * f, 0.04 * f, 0.5 * f, 0.5 * f, 0.02 * f); }
-    // Mitte der Spitze: Schwerpunkt quer zur Achse, als Gerade durch die vorderen Millimeter
-    for (let pass = 0; pass < 2; pass++) {
-      const px = Math.cos(best.a), py = Math.sin(best.a);
-      let w = 0, st = 0, so = 0, tt = 0, to = 0;
-      for (let t = 1; t <= Math.max(10, 22 * per); t += 0.5) {
-        let m = 0, c = 0;
-        for (let o = -3; o <= 3; o += 0.5) { const q = Math.max(0, d.soft(best.x + px * t - py * o, best.y + py * t + px * o) - lo); m += q; c += q * o; }
-        if (m <= 0) continue;
-        const k = Math.min(m, 60), o = c / m;
-        w += k; st += k * t; so += k * o; tt += k * t * t; to += k * t * o;
-      }
-      const det = w * tt - st * st;
-      if (!(det > 0)) break;
-      const slope = Math.max(-0.1, Math.min(0.1, (w * to - st * so) / det)), at = (so - slope * st) / w;
-      best.x -= py * at; best.y += px * at; best.a += Math.atan(slope);
+      if (pts.length < 30) return null;
+      cx /= w; cy /= w;
+      for (const [x, y, q] of pts) { xx += (x - cx) ** 2 * q; xy += (x - cx) * (y - cy) * q; yy += (y - cy) ** 2 * q; }
+      const a = 0.5 * Math.atan2(2 * xy, xx - yy), sign = Math.cos(a) * ux + Math.sin(a) * uy < 0 ? -1 : 1, nx = Math.cos(a) * sign, ny = Math.sin(a) * sign;
+      if (nx * ux + ny * uy < 0.9) return null;
+      const t = (ox - cx) * nx + (oy - cy) * ny;
+      ox = cx + nx * t; oy = cy + ny * t; ux = nx; uy = ny;
     }
-    // Genaues Ende: Dort fällt die Differenz auf einen Teil dessen, was die Spitze kurz dahinter zeigt.
-    const vx = Math.cos(best.a), vy = Math.sin(best.a);
-    const value = t => { let m = 0; for (let o = -0.8; o <= 0.8; o += 0.4) m = Math.max(m, d.soft(best.x + vx * t - vy * o, best.y + vy * t + vx * o)); return m; };
-    const inner = [3, 4, 5, 6, 7, 8, 9].map(value).sort((p, q) => p - q), level = Math.max(lo, inner[3] * LEVEL);
-    let end = 5;
-    while (end > -4 && value(end - 0.2) > level) end -= 0.2;
-    // Setzt sich die Spur davor fort, ist das der Schatten: Er dunkelt überall um denselben Faktor ab.
-    // Die Spitze endet dort, wo dieser Faktor beginnt.
-    const dim = t => d.ratio(best.x + vx * t, best.y + vy * t, 0.8), ahead = [];
-    for (let t = -14; t <= end - 1; t += 0.5) if (value(t) > lo) { const q = dim(t); if (q !== null) ahead.push(q); }
-    if (ahead.length > 12) {
-      ahead.sort((p, q) => p - q);
-      const f = ahead[ahead.length >> 1], same = ahead.filter(q => Math.abs(q - f) < SHADE).length;
-      if (f < 0.93 && f > 0.35 && same > ahead.length * 0.55) {
-        let t = end - 1, last = null;
-        for (; t < 22; t += 0.4) { const q = dim(t); if (q !== null && Math.abs(q - f) > SHADE * 1.3) { if (last === null) last = t; if (t - last > 1.6) break; } else last = null; }
-        if (last !== null && t < 22) end = Math.max(end, last);
-      }
+    // 2. Barrel: der längste Abschnitt, der deutlich breiter ist als eine Spitze
+    const T0 = -160, STEP = 0.5, COUNT = Math.round((reach - T0) / STEP), soft = (t, o) => d.soft(ox + ux * t - uy * o, oy + uy * t + ux * o);
+    const width = new Float32Array(COUNT);
+    for (let k = 0; k < COUNT; k++) {
+      const t = T0 + k * STEP, row = [];
+      let peak = 0;
+      for (let o = -7; o <= 7; o += 0.5) { const q = soft(t, o); row.push(q); if (Math.abs(o) <= 3 && q > peak) peak = q; }
+      const limit = Math.max(12, peak * 0.3);
+      // vom Rand der Mitte aus zusammenhängend zählen
+      let from = -1, to = -1;
+      for (let j = 8; j <= 20; j++) if (row[j] > limit) { if (from < 0) from = j; to = j; }
+      if (from < 0) continue;
+      while (from > 0 && row[from - 1] > limit) from--;
+      while (to < row.length - 1 && row[to + 1] > limit) to++;
+      width[k] = (to - from + 1) * 0.5;
     }
-    end += TIP;
-    return { score: best.s, tip: toBoard(best.x + vx * end, best.y + vy * end) };
+    // Übliche Breite des dicken Teils; halb so breit gilt als Übergang zur Spitze.
+    const thick = Array.from(width).filter(w => w >= 4.5).sort((p, q) => p - q);
+    if (thick.length < 24) return null;
+    const limit = Math.max(5, Math.min(12, thick[thick.length * 0.6 | 0]) * 0.55), runs = [];
+    for (let k = 0; k < COUNT; k++) {
+      if (width[k] < limit) continue;
+      const r = runs.at(-1);
+      if (r && k - r[1] <= 10) r[1] = k; else runs.push([k, k]);
+    }
+    if (!runs.length) return null;
+    let main = runs.reduce((p, r, i) => r[1] - r[0] > runs[p][1] - runs[p][0] ? i : p, 0), front = runs[main][0];
+    if (runs[main][1] - front < 20) return null;
+    // Griffige Barrels sind gemustert: Weiter vorn kann nach einer Lücke noch ein längeres breites Stück folgen.
+    for (; main > 0 && runs[main][0] - runs[main - 1][1] < 24 && runs[main - 1][1] - runs[main - 1][0] >= 24; main--) front = runs[main - 1][0];
+    const barrel = T0 + front * STEP;
+    // 3. Spitze: heller oder dunkler als die Streifen links und rechts davon. Ein Schatten ist breit und weich.
+    const lines = t => { let m = 0; for (let o = -1; o <= 1; o += 0.5) m = Math.max(m, soft(t, o)); return m; };
+    const excess = t => Math.max(0, lines(t) - Math.max(0, Math.min(soft(t, -4) + soft(t, -5), soft(t, 4) + soft(t, 5)) / 2));
+    const contrast = [];
+    for (let j = 0; j < 130; j++) contrast.push(excess(barrel - j * STEP));
+    // Gemessen wird am Kontrast dieser Spitze: Was davor viel schwächer ist, gehört zum Schatten.
+    const near = contrast.slice(6, 26).sort((p, q) => p - q), typical = near[near.length * 0.6 | 0];
+    const low = Math.max(LOW, typical * CUT), high = Math.max(HIGH, typical * CUT), evidence = contrast.map(q => Math.max(0, Math.min(1, (q - low) / high)));
+    // Umrechnung: sichtbare Länge im Bild -> Millimeter am Pfeil
+    const at = toBoard(ox + ux * barrel, oy + uy * barrel), per = l => { const [x0, y0] = this.px(at.x, at.y, pose, -l), [x1, y1] = this.px(at.x, at.y, pose, 0); return Math.hypot(x1 - x0, y1 - y0); };
+    let best = null, sum = 0, l = 0;
+    for (let j = 0; j < evidence.length; j++) {
+      sum += (evidence[j] - 0.35) * STEP;
+      while (per(l) < j * STEP && l < 60) l += 0.25;
+      if (l > 40) break;
+      if (l < 4) continue;
+      let ahead = 0;
+      for (let k = 2; k < 14; k++) ahead += evidence[Math.min(evidence.length - 1, j + k)] * STEP;
+      const s = sum - ahead * FRONT - Math.min(PRIOR * 4, PRIOR * ((l - this.tipLength) / this.tipSpread) ** 2);
+      if (!best || s > best.s) best = { s, j, l };
+    }
+    if (!best) return null;
+    const end = barrel - best.j * STEP + TIP;
+    // quer nachführen, wenn die Spitze gut zu sehen ist
+    let w = 0, c = 0;
+    for (let t = end + 1; t < Math.min(barrel - 3, end + 9); t += 0.5) for (let o = -2.5; o <= 2.5; o += 0.5) { const q = Math.max(0, soft(t, o) - LOW * 2); w += q; c += q * o; }
+    const side = w > 60 ? Math.max(-1.5, Math.min(1.5, c / w)) : 0, x = ox + ux * end - uy * side, y = oy + uy * end + ux * side;
+    let seen = 0;
+    for (let j = 0; j < best.j; j++) seen += evidence[j] / best.j;
+    return { score: best.s, seen, length: best.l, tip: toBoard(x, y), barrel: at };
   }
 
   score(tx, ty, pose, d, needed) {
@@ -322,11 +365,15 @@ export class DartLocator {
     const len = Math.hypot(ex - sx, ey - sy);
     if (len < 8) return 0;
     const ux = (ex - sx) / len, uy = (ey - sy) / len;
-    let s = 0;
+    let s = 0, hidden = 0;
     for (let l = 2; l <= 125; l += 5) {
-      const p = this.px(tx, ty, pose, l), v = d.at(p[0], p[1]);
+      const p = this.px(tx, ty, pose, l);
+      if (d.beyond(p[0], p[1])) { hidden++; continue; } // ragt aus dem Kamerabild
+      const v = d.at(p[0], p[1]);
       s += v > t ? 0.6 + 0.4 * Math.min(v, 50) / 50 : -0.4;
     }
+    if (hidden > 17) return 0;
+    s *= 25 / (25 - hidden * 0.8);
     if (s <= needed) return s; // ab hier kommen nur noch Abzüge
     for (let a = 8; a <= 16; a += 2) if (d.at(sx - ux * a, sy - uy * a) > t) s -= 1.2; // vor der Spitze ist nichts
     const beside = (l, o, w) => { // neben dem Pfeil ist nichts
@@ -357,13 +404,24 @@ export class DartLocator {
   }
 }
 
-const SETTLE = 0.35, MIN_AREA = 70, MIN_DART = 350, MAX_AREA = 16000;
+// Bildpunkte, an denen ein Dart die Scheibe deutlich verändert hat
+export function sampleOf(d) {
+  const strong = d.points.filter(i => d.values[i] > 35), step = Math.max(1, strong.length / 500);
+  const out = [];
+  for (let k = 0; k < strong.length; k += step) out.push(strong[k | 0]);
+  return out;
+}
+export const gone = (points, bare) => points.filter(i => bare.smooth[i] < BARE).length > points.length * 0.65;
+
+const MIN_STRONG = 60, MAX_STRONG = 9000, BARE = 24;
+const SETTLE = 0.35, MAX_AREA = 16000;
 
 // Wartet auf Ruhe und vergleicht dann mit dem letzten ruhigen Bild.
 // Ereignisse: {type:'dart', hit, alternatives, certain, tip}, {type:'unclear'}, {type:'cleared'}
 export class Detector {
   constructor(m, foot, camHeight) {
     this.cells = null;
+    this.lengths = new Map(); this.player = null;
     this.reset();
     this.aim(m, foot, camHeight);
   }
@@ -371,11 +429,12 @@ export class Detector {
   aim(m, foot, camHeight) {
     this.start = m; this.tracker = null; this.lostSince = null; this.adopt = 'aim';
     this.locator = new DartLocator(foot, camHeight);
+    this.tune();
   }
   // Das nächste ruhige Bild gilt als leere Scheibe.
   reset() {
     this.reference = this.empty = null;
-    this.darts = 0; this.stillSince = null; this.checked = false; this.failedSince = null; this.state = 'starting';
+    this.stuck = []; this.stillSince = null; this.checked = false; this.failedSince = null; this.state = 'starting';
   }
   // image: {data, w, h} mit der Helligkeit des Ausschnitts, time in Sekunden
   process(image, time) {
@@ -423,40 +482,80 @@ export class Detector {
       if (this.state === 'ready' && time - this.refreshed > 1) { // langsame Lichtänderung nachführen
         this.refreshed = time;
         const d = new Difference(this.reference, view);
-        if (d.area < MIN_AREA / 3) {
+        if (d.strong < MIN_STRONG) {
           this.reference = view;
           if (!this.darts) this.empty = view;
-        } else if (d.area > MIN_AREA) this.checked = false;
-      } else if (this.state === 'blocked' && time - this.stillSince > 8) this.reset(); // Umgebung hat sich geändert
+        } else this.checked = false;
+      } else if (this.state === 'blocked' && !this.stuck.length && time - this.stillSince > 8) this.reset(); // Umgebung hat sich geändert
       return null;
     }
     this.checked = true; this.refreshed = time;
-    if (this.darts && new Difference(this.empty, view).area < MIN_DART * 0.8) {
+    const bare = this.stuck.length ? new Difference(this.empty, view) : null;
+    if (bare && this.pulled(bare)) {
       this.reference = this.empty = view;
-      this.darts = 0; this.state = 'ready'; this.failedSince = null;
+      this.stuck = []; this.state = 'ready'; this.failedSince = null;
       return { type: 'cleared' };
     }
     const d = new Difference(this.reference, view);
-    if (d.area < MIN_AREA) { this.state = 'ready'; this.failedSince = null; return null; }
-    if (d.area > MAX_AREA) { this.state = 'blocked'; return null; }
+    if (d.area > MAX_AREA && d.strong > MAX_STRONG) { this.state = 'blocked'; return null; }
     this.state = 'ready';
-    if (this.darts) { // sieht die Stelle wieder leer aus, wurde ein Dart gezogen
-      const bare = new Difference(this.empty, view).raw;
-      if (d.points.filter(i => Math.abs(bare[i]) < 14).length > d.points.length * 0.7) { this.reference = view; return null; }
+    if (d.strong < MIN_STRONG) { // nichts, oder nur anderes Licht
+      this.reference = view; this.failedSince = null;
+      if (!this.stuck.length) this.empty = view;
+      return null;
     }
-    const tip = d.area < MIN_DART ? null : this.locator.locate(d);
+    // Sieht die Stelle wieder leer aus, wurde ein Dart gezogen; die übrigen stecken noch.
+    if (this.stuck.length) {
+      const spots = d.points.filter(i => d.values[i] > 45);
+      if (spots.filter(i => bare.smooth[i] < BARE).length > spots.length * 0.7) {
+        this.stuck = this.stuck.filter(p => !gone(p, bare));
+        this.reference = view; this.failedSince = null;
+        return null;
+      }
+    }
+    const tip = this.locator.locate(d);
     if (!tip) {
       // Erst melden, wenn es bleibt: Eine Hand oder ein verwackeltes Bild ist gleich wieder weg.
       this.failedSince ??= time;
       if (time - this.failedSince < 1.2) { this.checked = false; return null; }
-      if (d.area < MIN_DART) { this.failedSince = null; this.reference = view; return null; } // zu klein für einen Dart
     }
     this.failedSince = null;
     this.evidence = { from: this.reference, to: view }; // für die Testdaten
     this.reference = view;
-    this.darts++;
+    if (!tip && d.strong < MIN_STRONG * 5) return null; // zu wenig, um nach einem Dart zu fragen
+    this.stuck.push(sampleOf(d));
     if (!tip) return { type: 'unclear' };
-    return { type: 'dart', tip, hit: hitAt(tip), alternatives: alternatives(tip).slice(0, 3), certain: distanceToWire(tip) >= 2 };
+    this.learn();
+    return { type: 'dart', tip, hit: hitAt(tip), alternatives: alternatives(tip).slice(0, 3), certain: distanceToWire(tip) >= 2.5 && this.locator.last.seen > 0.6 };
+  }
+  get darts() { return this.stuck.length; }
+
+  // Sind alle bekannten Darts verschwunden? Jeder wird an seinen eigenen Bildpunkten geprüft,
+  // damit Licht und Schatten auf der übrigen Scheibe keine Rolle spielen.
+  pulled(bare) {
+    if (bare.strong < MIN_STRONG) return true;
+    if (!this.stuck.every(p => gone(p, bare))) return false;
+    // Steckt woanders noch ein Pfeil, der nicht erkannt wurde?
+    const rest = this.locator.locate(bare), seen = this.locator.last;
+    return !(rest && Math.hypot(rest.x, rest.y) < 178 && seen.seen > 0.7 && bare.strong > MIN_STRONG * 5);
+  }
+
+  // Jeder wirft andere Pfeile: Die sichtbare Spitzenlänge wird je Spieler aus klaren Würfen gelernt.
+  setPlayer(id) { this.player = id; this.tune(); }
+  learn() {
+    const t = this.locator.last;
+    if (!(t.seen > 0.85)) return;
+    const list = this.lengths.get(this.player) ?? [];
+    list.push(t.length);
+    if (list.length > 15) list.shift();
+    this.lengths.set(this.player, list);
+    this.tune();
+  }
+  tune() {
+    const list = [...(this.lengths.get(this.player) ?? [])].sort((a, b) => a - b), L = this.locator;
+    if (list.length < 4) { L.tipLength = TIP_LENGTH; L.tipSpread = TIP_SPREAD; return; }
+    const m = list[list.length >> 1], off = list.map(q => Math.abs(q - m)).sort((a, b) => a - b)[list.length >> 1];
+    L.tipLength = m; L.tipSpread = Math.max(3, Math.min(TIP_SPREAD, off * 2.5));
   }
   // Grobe Zellen (4x4 Punkte) mitteln das Rauschen heraus.
   moved(image) {
