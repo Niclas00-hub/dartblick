@@ -26,8 +26,8 @@ class Link {
       const peer = this.peer = this.create(Peer);
       peer.on('error', e => {
         if (peer !== this.peer) return;
-        if (e.type === 'peer-unavailable') { this.retry(); return; } // das andere Gerät ist gerade nicht da
-        this.problem = e.type; this.retry();
+        if (e.type === 'peer-unavailable') { this.problem = 'absent'; this.retry(); this.changed?.(); return; } // das andere Gerät ist gerade nicht da
+        this.problem = e.type; this.retry(); this.changed?.();
       });
       peer.on('disconnected', () => { if (peer === this.peer && !peer.destroyed) this.retry(); });
       this.ready(peer);
@@ -81,8 +81,10 @@ export class Display extends Link {
   ready(peer) {
     peer.on('open', () => {
       const c = peer.connect(PREFIX + this.id, { reliable: true, serialization: 'json' });
+      let absent = false;
+      peer.on('error', e => { if (e.type === 'peer-unavailable') absent = true; });
       this.attach(c);
-      setTimeout(() => { if (this.open && peer === this.peer && !this.connected) this.start(); }, 12000);
+      setTimeout(() => { if (this.open && peer === this.peer && !this.connected && !absent) { this.problem = 'blocked'; this.start(); } }, 12000);
     });
   }
 }

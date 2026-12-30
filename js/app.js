@@ -177,7 +177,7 @@ async function pair() {
   dialog.innerHTML = `<div class="keys"><h2>Zweites Gerät als Anzeige</h2>
     <p>Scanne den Code mit der Kamera des Tablets oder Handys. Es zeigt dann den Spielstand und kann Darts korrigieren.</p>
     ${code}<p class="center" id="paired" aria-live="polite"></p>
-    <div class="row"><button data-do="fresh">Trennen</button><button class="go" data-do="ok">Fertig</button></div></div>`;
+    <div class="row"><button data-do="fresh">Trennen</button><button class="go" data-do="ok" autofocus>Fertig</button></div></div>`;
   paired = () => {
     const el = dialog.querySelector('#paired');
     if (el) el.textContent = host?.connected ? 'Verbunden' : host?.problem ? 'Keine Verbindung zum Internet. Versuche es weiter …' : 'Warte auf das zweite Gerät …';
@@ -193,6 +193,11 @@ async function pair() {
   if (command) refresh();
 }
 
+const WHY = {
+  absent: 'Handy nicht gefunden. Öffne dort Dartblick. Wurde inzwischen getrennt, scanne den neuen Code.',
+  blocked: 'Handy gefunden, aber die Direktverbindung klappt nicht. Bring beide Geräte ins selbe WLAN, kein Gastnetz und kein VPN.',
+  network: 'Keine Verbindung zum Internet. Versuche es weiter …',
+};
 function display(id) {
   let state = null, link = null;
   show('<div class="bar"><div class="title" id="title">Dartblick</div><div class="state" id="link"></div></div><div id="play"></div>');
@@ -205,10 +210,10 @@ function display(id) {
     $('#link').textContent = !on ? 'Verbinde …' : cam ? STATES[cam] : 'Verbunden';
     $('#link').dataset.s = !on ? 'blocked' : cam ?? 'ready';
     // Nur neu zeichnen, wenn sich etwas geändert hat, sonst gehen Tipper verloren.
-    const now = JSON.stringify([on, { ...state, camera: null }]);
+    const now = JSON.stringify([on, link?.problem, { ...state, camera: null }]);
     if (now === drawn) return;
     drawn = now;
-    el.innerHTML = state ? playHTML(state, true) : `<div class="call idle">${on ? 'Verbunden. Starte das Spiel auf dem Handy an der Scheibe.' : 'Verbinde mit dem Handy an der Scheibe … Dort muss Dartblick geöffnet sein.'}</div>`;
+    el.innerHTML = state ? playHTML(state, true) : `<div class="call idle">${on ? 'Verbunden. Starte das Spiel auf dem Handy an der Scheibe.' : WHY[link?.problem] ?? (link?.problem ? WHY.network : 'Verbinde mit dem Handy an der Scheibe …')}</div>`;
     el.classList.toggle('off', !on && Boolean(state));
     if (!on) el.querySelectorAll('button').forEach(b => { b.disabled = true; });
     bind(el, actions);
