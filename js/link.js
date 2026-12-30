@@ -3,12 +3,12 @@
 const PREFIX = 'dartblick-', BEAT = 3000, LOST = 10000;
 export const newLinkID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
-let lib = null;
-const loadPeer = () => lib ??= new Promise((ok, no) => {
+const libs = {};
+export const loadScript = (file, name) => libs[name] ??= new Promise((ok, no) => {
   const s = document.createElement('script');
-  s.src = new URL('../lib/peerjs.min.js', import.meta.url).href;
-  s.onload = () => ok(window.Peer);
-  s.onerror = () => { lib = null; s.remove(); no(new Error('Verbindungsteil nicht geladen')); };
+  s.src = new URL('../lib/' + file, import.meta.url).href;
+  s.onload = () => ok(window[name]);
+  s.onerror = () => { delete libs[name]; s.remove(); no(new Error('Programmteil nicht geladen')); };
   document.head.append(s);
 });
 const options = () => ({ debug: 0, ...window.DARTBLICK_PEER });
@@ -21,7 +21,7 @@ class Link {
     clearTimeout(this.again);
     this.peer?.destroy(); this.peer = null;
     try {
-      const Peer = await loadPeer();
+      const Peer = await loadScript('peerjs.min.js', 'Peer');
       if (!this.open) return;
       const peer = this.peer = this.create(Peer);
       peer.on('error', e => {

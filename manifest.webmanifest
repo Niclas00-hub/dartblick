@@ -1,7 +1,7 @@
 {
   "name": "Dartblick", "short_name": "Dartblick", "lang": "de",
   "description": "Erkennt Darts mit der Kamera und zählt 301 und 501.",
-  "start_url": "./", "scope": "./", "display": "standalone", "orientation": "portrait",
+  "start_url": "./", "scope": "./", "display": "standalone", "id": "./", "orientation": "any",
   "background_color": "#121314", "theme_color": "#121314",
   "icons": [
     { "src": "icons/192.png", "sizes": "192x192", "type": "image/png" },

@@ -4,6 +4,7 @@ import { setupCamera } from './setup.js';
 import { Match } from './match.js';
 import { esc, one, STATES, snapshot, playHTML, playActions, perform } from './view.js';
 import { Host, Display, newLinkID, qrSVG } from './link.js';
+import { scan, linkID } from './scan.js';
 import { online, onlineReady } from './online.js';
 import { summary, share } from './log.js';
 import { settings, saveSettings, me, myIDs, guest, records } from './store.js';
@@ -34,23 +35,31 @@ function ask(title, text, yes, danger) {
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+// Android bietet die Installation von sich aus an, der Knopf löst sie aus.
+let installer = null;
+const install = () => installer?.prompt();
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if ($('#install')) $('#install').hidden = false; });
+addEventListener('appinstalled', () => { installer = null; if ($('#install')) $('#install').hidden = true; });
+
 function home() {
   show(`
     <h1>Dartblick</h1>
     ${isIOS && !standalone ? '<p class="warn">Zuerst installieren: In Safari auf Teilen tippen, dann „Zum Home-Bildschirm“. Name und Statistik aus Safari werden nicht übernommen.</p>' : ''}
+    <button data-do="install" id="install" ${installer ? '' : 'hidden'}>App installieren</button>
     <label class="stack"><h2>Dein Name</h2><input type="text" id="name" maxlength="24" autocomplete="nickname" value="${esc(settings.name)}"></label>
     <div class="stack menu">
       <button class="go" data-do="local">An einer Scheibe spielen</button>
       <button data-do="online">Online spielen</button>
       <button data-do="stats">Statistik und Bestenliste</button>
-      <button data-do="pair">Zweites Gerät als Anzeige</button>
+      <button data-do="pair">Zweites Gerät: Code zeigen</button>
+      <button data-do="scanner">Zweites Gerät: Code scannen</button>
     </div>
     <div class="group">
       <label>Kamera erkennt die Darts<input type="checkbox" data-set="useCamera" ${settings.useCamera ? 'checked' : ''}></label>
       <label>Punkte ansagen<input type="checkbox" data-set="announce" ${settings.announce ? 'checked' : ''}></label>
     </div>
     <div id="data" class="stack" hidden><button data-do="share"></button><p class="small">Enthält Bilder deiner Scheibe vor und nach den letzten Würfen. Damit lässt sich die Erkennung verbessern. Ohne Teilen bleibt alles auf dem Handy.</p></div>`, {
-    local, online: onlineScreen, stats: () => stats(), pair,
+    local, online: onlineScreen, stats: () => stats(), pair, scanner, install,
     share: () => share().catch(e => { if (e.name !== 'AbortError') ask('Teilen hat nicht geklappt', e.message); }),
   });
   const at = screen;
@@ -110,6 +119,7 @@ async function play(options) {
   document.addEventListener('visibilitychange', keepAwake);
   const close = () => {
     match.close(); camera?.stop();
+    window.screen.orientation?.unlock?.();
     command = null; host?.show(null);
     document.removeEventListener('visibilitychange', keepAwake);
     wake?.release();
@@ -122,6 +132,8 @@ async function play(options) {
     Object.assign(video, { muted: true, playsInline: true, autoplay: true });
     video.setAttribute('playsinline', '');
     camera = new Camera(video);
+    // Installiert auf Android dreht sich die App mit; mit Kamera muss sie hochkant bleiben.
+    window.screen.orientation?.lock?.('portrait').catch(() => {});
     calibration = await setupCamera(app, camera);
     if (!calibration) { camera.stop(); camera = null; }
   }
@@ -175,7 +187,7 @@ async function pair() {
   startHost();
   const code = await qrSVG(linkURL()).catch(() => '');
   dialog.innerHTML = `<div class="keys"><h2>Zweites Gerät als Anzeige</h2>
-    <p>Scanne den Code mit der Kamera des Tablets oder Handys. Es zeigt dann den Spielstand und kann Darts korrigieren.</p>
+    <p>Installiere und öffne Dartblick auf dem zweiten Gerät. Tippe dort auf „Zweites Gerät: Code scannen“ und scanne diesen Code.</p>
     ${code}<p class="center" id="paired" aria-live="polite"></p>
     <div class="row"><button data-do="fresh">Trennen</button><button class="go" data-do="ok" autofocus>Fertig</button></div></div>`;
   paired = () => {
@@ -198,11 +210,27 @@ const WHY = {
   blocked: 'Handy gefunden, aber die Direktverbindung klappt nicht. Bring beide Geräte ins selbe WLAN, kein Gastnetz und kein VPN.',
   network: 'Keine Verbindung zum Internet. Versuche es weiter …',
 };
+function scanner() {
+  let stop = null;
+  const back = () => { stop(); home(); };
+  show(`<div class="head"><button data-do="back" aria-label="Zurück">‹</button><h1>Code scannen</h1></div>
+    <p>Tippe auf dem Handy an der Scheibe auf „Zweites Gerät“ und halte dieses Gerät auf den Code.</p>
+    <div class="scan"><video muted playsinline autoplay></video><i></i></div><p class="warn center" id="note" aria-live="polite"></p>`, { back });
+  stop = scan($('video'), { found: display, note: t => { if ($('#note')) $('#note').textContent = t; } });
+}
+
 function display(id) {
+  // Bleibt gemerkt: Beim nächsten Start ist das Gerät gleich wieder Anzeige, bis man sie beendet.
+  settings.displayID = id; saveSettings();
+  if (location.hash) history.replaceState(null, '', location.pathname);
   let state = null, link = null;
-  show('<div class="bar"><div class="title" id="title">Dartblick</div><div class="state" id="link"></div></div><div id="play"></div>');
+  const leave = to => { link.close(); document.removeEventListener('visibilitychange', keepAwake); wake?.release(); settings.displayID = null; saveSettings(); to(); };
+  show(`<div class="bar"><button data-do="leave" aria-label="Anzeige beenden">✕</button><div class="title" id="title">Dartblick</div>
+    <button data-do="install" id="install" class="text" ${installer ? '' : 'hidden'}>App installieren</button><div class="state" id="link"></div></div><div id="play"></div>`, {
+    install, leave: async () => { if (await ask('Anzeige beenden?', 'Zum erneuten Verbinden musst du den Code wieder scannen.', 'Beenden')) leave(home); },
+  });
   app.className = 'game';
-  const actions = playActions(() => state, c => link.send(c), dialog, bind);
+  const actions = { ...playActions(() => state, c => link.send(c), dialog, bind), rescan: () => leave(scanner) };
   let drawn = null;
   const draw = () => {
     const el = $('#play'), on = link?.connected, cam = state?.camera;
@@ -213,14 +241,15 @@ function display(id) {
     const now = JSON.stringify([on, link?.problem, { ...state, camera: null }]);
     if (now === drawn) return;
     drawn = now;
-    el.innerHTML = state ? playHTML(state, true) : `<div class="call idle">${on ? 'Verbunden. Starte das Spiel auf dem Handy an der Scheibe.' : WHY[link?.problem] ?? (link?.problem ? WHY.network : 'Verbinde mit dem Handy an der Scheibe …')}</div>`;
+    el.innerHTML = state ? playHTML(state, true) : `<div class="call idle">${on ? 'Verbunden. Starte das Spiel auf dem Handy an der Scheibe.' : WHY[link?.problem] ?? (link?.problem ? WHY.network : 'Verbinde mit dem Handy an der Scheibe …')}${!on && link?.problem === 'absent' ? '<button data-do="rescan">Neuen Code scannen</button>' : ''}</div>`;
     el.classList.toggle('off', !on && Boolean(state));
-    if (!on) el.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    if (!on && state) el.querySelectorAll('button').forEach(b => { b.disabled = true; });
     bind(el, actions);
   };
+  let wake = null;
+  const keepAwake = async () => { if (!document.hidden) wake = await navigator.wakeLock?.request('screen').catch(() => null); };
   link = new Display(id, { state: s => { if (dialog.open && s?.visit !== state?.visit) dialog.close(); state = s; draw(); }, changed: draw });
   draw();
-  const keepAwake = () => { if (!document.hidden) navigator.wakeLock?.request('screen').catch(() => {}); };
   keepAwake();
   document.addEventListener('visibilitychange', keepAwake);
 }
@@ -333,8 +362,8 @@ function chart(v) {
 
 navigator.serviceWorker?.register('sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
-const shown = /^#anzeige=([0-9a-f]{32})$/.exec(location.hash);
-if (shown) display(shown[1]);
+const shown = linkID(location.hash) ?? settings.displayID;
+if (shown) display(shown);
 else {
   home();
   if (settings.linkID) startHost();

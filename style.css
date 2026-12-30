@@ -120,3 +120,7 @@ dialog form, .keys { display: grid; gap: 12px; }
 }
 @media (min-width: 600px) { .game { max-width: 760px; } dialog { margin: auto; border-radius: 20px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.scan { position: relative; flex: 1; min-height: 260px; border-radius: 14px; overflow: hidden; background: #000; }
+.scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scan i { position: absolute; inset: 0; margin: auto; width: min(70%, 260px); aspect-ratio: 1; border: 3px solid var(--amber); border-radius: 18px; }
+.call.idle button { display: block; margin: 20px auto 0; font: 650 17px/1.4 system-ui, -apple-system, sans-serif; }
