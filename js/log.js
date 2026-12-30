@@ -2,7 +2,8 @@ import { label } from './board.js';
 
 // Merkt sich die letzten Würfe mit Vorher- und Nachher-Bild der Scheibe, damit sich die Erkennung verbessern lässt.
 // Alles bleibt auf dem Handy, bis man es selbst teilt.
-const MAX = 40, SIZE = 580;
+// RUN steigt mit jeder neuen Fassung der Erkennung; Würfe aus älteren Fassungen werden dann verworfen.
+const MAX = 40, SIZE = 580, RUN = 3;
 const db = new Promise((ok, no) => {
   const r = indexedDB.open('dartblick', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('throws', { keyPath: 'id' });
@@ -30,10 +31,10 @@ const later = f => { queue = queue.then(f).catch(e => console.warn('Testdaten', 
 export function record(id, views, info) {
   if (!views) return;
   later(async () => {
-    await run('readwrite', s => s.put({ id, time: Date.now(), ...info, truth: null, from: jpeg(views.from), to: jpeg(views.to) }));
-    const all = await run('readonly', s => s.getAll());
-    // Korrigierte Würfe bleiben am längsten.
-    const old = all.sort((a, b) => Boolean(a.truth) - Boolean(b.truth) || a.time - b.time).slice(0, Math.max(0, all.length - MAX));
+    await run('readwrite', s => s.put({ id, run: RUN, time: Date.now(), ...info, truth: null, from: jpeg(views.from), to: jpeg(views.to) }));
+    // Die letzten Würfe behalten, richtige wie falsche. Nur so zeigt sich, wie oft die Erkennung stimmt.
+    const all = (await run('readonly', s => s.getAll())).sort((a, b) => b.time - a.time);
+    const old = all.filter((e, i) => e.run !== RUN || i >= MAX);
     if (old.length) await run('readwrite', s => { for (const o of old) s.delete(o.id); });
   });
 }
@@ -42,13 +43,13 @@ export const correct = (id, truth) => later(async () => {
   const e = await run('readonly', s => s.get(id));
   if (e) await run('readwrite', s => s.put({ ...e, truth }));
 });
-export const summary = () => later(async () => { counts = await run('readonly', s => s.getAll()).then(a => ({ all: a.length, fixed: a.filter(e => e.truth).length })); }).then(() => counts);
+export const summary = () => later(async () => { counts = await run('readonly', s => s.getAll()).then(a => a.filter(e => e.run === RUN)).then(a => ({ all: a.length, fixed: a.filter(e => e.truth && e.truth !== e.found).length })); }).then(() => counts);
 let counts = { all: 0, fixed: 0 };
 
 export async function share() {
   await queue;
-  const all = await run('readonly', s => s.getAll());
-  const file = new File([JSON.stringify({ version: 2, device: navigator.userAgent, throws: all })], 'dartblick-testdaten.json', { type: 'application/json' });
+  const all = (await run('readonly', s => s.getAll())).filter(e => e.run === RUN);
+  const file = new File([JSON.stringify({ version: RUN, device: navigator.userAgent, throws: all })], 'dartblick-testdaten.json', { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file); a.download = file.name; a.click();
