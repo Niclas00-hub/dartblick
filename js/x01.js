@@ -1,5 +1,8 @@
 import { MISS, score, isDouble } from './board.js';
 
+// Rest, der sich mit einem Dart ausmachen lässt
+const finishable = (rest, double) => double ? rest === 50 || (rest <= 40 && rest % 2 === 0) : rest <= 20 || rest === 25 || rest === 50 || (rest <= 40 && rest % 2 === 0) || (rest <= 60 && rest % 3 === 0);
+
 // 301/501. Der Zustand entsteht immer aus der Liste der Aufnahmen. Dadurch sind Rückgängig,
 // Korrektur und Online-Abgleich derselbe Vorgang.
 export class X01 {
@@ -63,22 +66,27 @@ export class X01 {
 
 // Kennzahlen eines Spielers über mehrere Spiele. records: [{game}]
 export function playerStats(records, ids) {
-  const s = { matches: 0, wins: 0, points: 0, darts: 0, p9: 0, d9: 0, s180: 0, s140: 0, s100: 0, highCheckout: 0, bestLeg: null };
+  const s = { matches: 0, wins: 0, points: 0, darts: 0, p9: 0, d9: 0, s180: 0, s140: 0, s100: 0, highCheckout: 0, bestLeg: null, tries: 0, legs: 0 };
   for (const { game } of records) {
     const index = game.players.findIndex(p => ids.has(p.id));
     if (index < 0) continue;
     s.matches++;
     if (game.winner === index) s.wins++;
-    const legDarts = {};
+    const legDarts = {}, left = {};
     for (const v of game.visits) {
       if (v.playerID !== game.players[index].id) continue;
       const thrown = v.result === 'bust' ? 3 : v.darts.length; // üblich: ein Bust zählt als drei Darts
       const before = legDarts[v.leg] ?? 0;
+      // Checkoutquote: Würfe, mit denen das Leg hätte enden können
+      let rest = game.rules.startScore - (left[v.leg] ?? 0);
+      for (const d of v.darts) { if (finishable(rest, game.rules.doubleOut)) s.tries++; rest -= score(d); }
+      left[v.leg] = (left[v.leg] ?? 0) + v.scored;
       s.points += v.scored; s.darts += thrown;
       if (before < 9) { s.p9 += v.scored; s.d9 += thrown; }
       legDarts[v.leg] = before + thrown;
       if (v.scored === 180) s.s180++; else if (v.scored >= 140) s.s140++; else if (v.scored >= 100) s.s100++;
       if (v.result === 'checkout') {
+        s.legs++;
         s.highCheckout = Math.max(s.highCheckout, v.scored);
         s.bestLeg = Math.min(s.bestLeg ?? Infinity, legDarts[v.leg]);
       }

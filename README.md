@@ -34,6 +34,15 @@ Kostenlose Supabase-Projekte pausieren nach etwa einer Woche ohne Nutzung und la
 - Die Scheibe möglichst groß ins Bild holen. Die App findet sie selbst, du bestätigst nur die Linien.
 - Sitzt die 20 falsch, „Zahlen drehen“ tippen. Klappt die Suche nicht, geht es auch von Hand.
 
+## Zweites Gerät als Anzeige
+
+Auf dem Handy an der Scheibe „Zweites Gerät“ tippen und den QR-Code mit dem Tablet scannen. Es zeigt Spielstand, Werte und
+die Scheibe mit den Darts und kann Würfe ändern, ergänzen und zurücknehmen. Installieren muss man dort nichts, beide Geräte
+brauchen Internet und sind am besten im selben WLAN. Die Kopplung bleibt bestehen, bis man „Trennen“ tippt.
+
+Die Geräte sprechen direkt und verschlüsselt miteinander (WebRTC). Nur der Verbindungsaufbau läuft über den kostenlosen
+öffentlichen Server von [PeerJS](https://peerjs.com). `lib/` enthält PeerJS und qrcode-generator (beide MIT-Lizenz).
+
 Wackelt die Kamera beim Spielen, rechnet die App das heraus. Wird das Stativ verschoben, sucht sie die Scheibe neu.
 
 Gelbe Darts sind unsicher, darunter stehen die wahrscheinlichsten Alternativen. Sind alle Darts gezogen, wird die

@@ -44,3 +44,32 @@ test('Bust, Checkout, Rückgängig, Statistik', () => {
   g = g.undone();
   assert.deepEqual([g.winner, g.current, g.remaining], [null, 0, [121, 296]]);
 });
+
+test('Darts werden an der Spitze gezeichnet, korrigierte in der Mitte ihres Felds', async () => {
+  const { markOf, faceSVG } = await import('../js/face.js');
+  const { hitAt, hit, same } = await import('../js/board.js');
+  const tip = { x: -5, y: -103 };
+  assert.deepEqual(markOf({ hit: hit(20, 3), tip }), tip);
+  for (const n of [1, 5, 13, 20, 25]) for (const m of n === 25 ? [1, 2] : [1, 2, 3]) assert.ok(same(hitAt(markOf({ hit: hit(n, m), tip: { x: 0, y: 170 } })), hit(n, m)));
+  assert.equal(markOf({ hit: null, tip }), null);
+  assert.equal(faceSVG([tip, null, { x: 300, y: 0 }], '').match(/class="mark"/g).length, 2);
+});
+
+test('Checkoutquote zählt nur Darts, die das Leg beenden konnten', () => {
+  const d = (number, multiplier = 1) => ({ number, multiplier });
+  const g = new X01([{ id: 'a', name: 'A' }], { startScore: 101, doubleOut: true, legsToWin: 1 });
+  g.commit([d(20, 3), d(1), d(20)]); // 101 -> 41 -> 40 -> 20: ein Versuch
+  g.commit([d(5), d(5), d(5, 2)]); // 20 -> 15 -> 10 -> 0: zwei Versuche
+  const s = playerStats([{ game: g }], new Set(['a']));
+  assert.equal(s.tries, 3); assert.equal(s.legs, 1);
+});
+
+test('Eingaben vom zweiten Gerät treffen nie die falsche Aufnahme und werden geprüft', async () => {
+  const { perform } = await import('../js/view.js');
+  const done = [], match = { game: { visits: [1, 2] }, live: { entries: [{}] }, next: () => done.push('next'), undo() {}, add: h => done.push(h), set: (i, h) => done.push([i, h]), remove() {} };
+  perform(match, { visit: 1, do: 'next' }); perform(match, null); perform(match, { visit: 2, do: 'set', i: 7, hit: { number: 20, multiplier: 3 } });
+  perform(match, { visit: 2, do: 'add', hit: { number: '<b>', multiplier: 1 } }); perform(match, { visit: 2, do: 'add', hit: { number: 25, multiplier: 3 } });
+  assert.deepEqual(done, []);
+  perform(match, { visit: 2, do: 'set', i: 0, hit: { number: 20, multiplier: 3 } });
+  assert.deepEqual(done, [[0, { number: 20, multiplier: 3 }]]);
+});

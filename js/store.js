@@ -10,7 +10,7 @@ export function save(name, value) {
 
 export const settings = {
   name: '', localID: crypto.randomUUID(), onlineID: null, announce: true, useCamera: true,
-  rules: { startScore: 501, doubleOut: true, legsToWin: 2 }, guests: [], calibration: null,
+  rules: { startScore: 501, doubleOut: true, legsToWin: 2 }, guests: [], calibration: null, linkID: null,
   ...load('settings', {}),
 };
 export const saveSettings = () => save('settings', settings);

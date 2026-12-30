@@ -229,7 +229,7 @@ for (let x = -0.24; x <= 0.241; x += 0.08) for (let y = -0.45; y <= 0.151; y += 
 // Findet den Einstichpunkt. Weil die Kameraposition bekannt ist, lässt sich für jeden denkbaren Einstich
 // vorhersagen, wo Schaft und Flight erscheinen. Gesucht wird die Stelle, an der das am besten passt.
 const TIP_LENGTH = 17, TIP_SPREAD = 6; // sichtbare Stahlspitze in mm: breit angesetzt, wird je Spieler gelernt
-const AXIS = -30, LOW = 12, HIGH = 14, FRONT = 0.5, PRIOR = 1.5, CUT = 0.3, TIP = 1, DEEP = 6, LONG = 20;
+const AXIS = -30, LOW = 12, HIGH = 14, FRONT = 0.5, PRIOR = 1.5, CUT = 0.3, TIP = 1, DEEP = 6, LONG = 20, NECK = 5, LATER = 0;
 
 export class DartLocator {
   constructor(foot, height) {
@@ -327,30 +327,38 @@ export class DartLocator {
     if (runs[main][1] - front < 20) return null;
     // Griffige Barrels sind gemustert: Weiter vorn kann nach einer Lücke noch ein längeres breites Stück folgen.
     for (; main > 0 && runs[main][0] - runs[main - 1][1] < 24 && runs[main - 1][1] - runs[main - 1][0] >= 24; main--) front = runs[main - 1][0];
-    const barrel = T0 + front * STEP;
+    // Liegt der Schatten dicht an der Stahlspitze, sind beide zusammen so breit wie ein Barrel. Dahinter wird es
+    // noch einmal schmal. Darum kommt jeder solche Neuanfang als Barrelanfang in Frage, und die Spitze entscheidet.
+    const fronts = [front];
+    for (let k = front + 1, thin = 0; k < runs.at(-1)[1] && k < front + 90; k++) {
+      if (width[k] < limit) thin++; else { if (thin >= NECK) fronts.push(k); thin = 0; }
+    }
     // 3. Spitze: heller oder dunkler als die Streifen links und rechts davon. Ein Schatten ist breit und weich.
     const lines = t => { let m = 0; for (let o = -1; o <= 1; o += 0.5) m = Math.max(m, soft(t, o)); return m; };
     const excess = t => Math.max(0, lines(t) - Math.max(0, Math.min(soft(t, -4) + soft(t, -5), soft(t, 4) + soft(t, 5)) / 2));
-    const contrast = [];
-    for (let j = 0; j < 130; j++) contrast.push(excess(barrel - j * STEP));
-    // Gemessen wird am Kontrast dieser Spitze: Was davor viel schwächer ist, gehört zum Schatten.
-    const near = contrast.slice(6, 26).sort((p, q) => p - q), typical = near[near.length * 0.6 | 0];
-    const low = Math.max(LOW, typical * CUT), high = Math.max(HIGH, typical * CUT), evidence = contrast.map(q => Math.max(0, Math.min(1, (q - low) / high)));
-    // Umrechnung: sichtbare Länge im Bild -> Millimeter am Pfeil
-    const at = toBoard(ox + ux * barrel, oy + uy * barrel), per = l => { const [x0, y0] = this.px(at.x, at.y, pose, -l), [x1, y1] = this.px(at.x, at.y, pose, 0); return Math.hypot(x1 - x0, y1 - y0); };
-    let best = null, sum = 0, l = 0;
-    for (let j = 0; j < evidence.length; j++) {
-      sum += (evidence[j] - 0.35) * STEP;
-      while (per(l) < j * STEP && l < 60) l += 0.25;
-      if (l > 40) break;
-      if (l < 4) continue;
-      let ahead = 0;
-      for (let k = 2; k < 14; k++) ahead += evidence[Math.min(evidence.length - 1, j + k)] * STEP;
-      const s = sum - ahead * FRONT - this.unlikely(l);
-      if (!best || s > best.s) best = { s, j, l };
+    let best = null;
+    for (const f of fronts) {
+      const barrel = T0 + f * STEP, contrast = [];
+      for (let j = 0; j < 130; j++) contrast.push(excess(barrel - j * STEP));
+      // Gemessen wird am Kontrast dieser Spitze: Was davor viel schwächer ist, gehört zum Schatten.
+      const near = contrast.slice(6, 26).sort((p, q) => p - q), typical = near[near.length * 0.6 | 0];
+      const low = Math.max(LOW, typical * CUT), high = Math.max(HIGH, typical * CUT), evidence = contrast.map(q => Math.max(0, Math.min(1, (q - low) / high)));
+      // Umrechnung: sichtbare Länge im Bild -> Millimeter am Pfeil
+      const at = toBoard(ox + ux * barrel, oy + uy * barrel), per = l => { const [x0, y0] = this.px(at.x, at.y, pose, -l), [x1, y1] = this.px(at.x, at.y, pose, 0); return Math.hypot(x1 - x0, y1 - y0); };
+      let sum = 0, l = 0;
+      for (let j = 0; j < evidence.length; j++) {
+        sum += (evidence[j] - 0.35) * STEP;
+        while (per(l) < j * STEP && l < 60) l += 0.25;
+        if (l > 40) break;
+        if (l < 4) continue;
+        let ahead = 0;
+        for (let k = 2; k < 14; k++) ahead += evidence[Math.min(evidence.length - 1, j + k)] * STEP;
+        const s = sum - ahead * FRONT - this.unlikely(l) - (f === front ? 0 : LATER);
+        if (!best || s > best.s) best = { s, j, l, barrel, at, evidence };
+      }
     }
     if (!best) return null;
-    const end = barrel - best.j * STEP + TIP;
+    const { barrel, at, evidence } = best, end = barrel - best.j * STEP + TIP;
     // quer nachführen, wenn die Spitze gut zu sehen ist
     let w = 0, c = 0;
     for (let t = end + 1; t < Math.min(barrel - 3, end + 9); t += 0.5) for (let o = -2.5; o <= 2.5; o += 0.5) { const q = Math.max(0, soft(t, o) - LOW * 2); w += q; c += q * o; }
@@ -544,7 +552,7 @@ export class Detector {
     if (!this.stuck.every(p => gone(p, bare))) return false;
     // Steckt woanders noch ein Pfeil, der nicht erkannt wurde?
     const rest = this.locator.locate(bare), seen = this.locator.last;
-    return !(rest && Math.hypot(rest.x, rest.y) < 178 && seen.seen > 0.7 && bare.strong > MIN_STRONG * 5);
+    return !(rest && Math.hypot(rest.x, rest.y) < 178 && seen.seen > 0.7 && seen.total > 24 && bare.strong > MIN_STRONG * 5);
   }
 
   // Jeder wirft andere Pfeile: Die sichtbare Spitzenlänge wird je Spieler aus klaren Würfen gelernt.

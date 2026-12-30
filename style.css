@@ -59,13 +59,27 @@ input[type=checkbox]:checked::after { translate: 20px 0; }
 .cam .state[data-s=ready]::before { background: #3fc47d; } .cam .state[data-s=moving]::before { background: var(--amber); }
 .cam .state:is([data-s=blocked], [data-s=rotated], [data-s=failed])::before { background: #ff5a5c; }
 .cam button { min-height: 44px; padding: 4px 12px; font-size: 15px; }
-#play { flex: 1; display: flex; flex-direction: column; gap: 14px; }
-.player { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 16px; border-radius: 14px; background: var(--panel); }
+#play { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+#play.off { opacity: .55; }
+.bar .text { width: auto; padding: 0 12px; font-size: 15px; background: var(--panel); }
+.bar .state { font-weight: 600; font-size: 15px; } .bar .state::before { content: ''; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; background: #3fc47d; }
+.bar .state:is([data-s=moving], [data-s=starting])::before { background: var(--amber); } .bar .state:is([data-s=blocked], [data-s=rotated], [data-s=failed])::before { background: #ff5a5c; }
+.center { text-align: center; }
+.players { display: grid; gap: 10px; } .players.n2 { grid-template-columns: 1fr 1fr; }
+.player { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; padding: 6px 16px; border-radius: 14px; background: var(--panel); min-width: 0; }
 .player.on { background: var(--green); color: #fff; }
-.player > div { min-width: 0; } .player b { display: block; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.player span { font-size: 15px; opacity: .85; }
+.who { min-width: 0; max-width: 100%; } .player b { display: block; font-size: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player span { font-size: 15px; opacity: .9; } .player i { font-style: normal; }
 .player output { font: 700 60px/1.05 Score, sans-serif; font-variant-numeric: tabular-nums; }
-.two .player output { font-size: clamp(84px, 27vw, 128px); line-height: .95; }
+.n2 .player { flex-direction: column; padding: 8px 10px; text-align: center; }
+.n2 .player output { font-size: clamp(72px, 23vw, 104px); line-height: .92; }
+.log, .player dl { display: none; }
+.faces { flex: 1 1 170px; min-height: 170px; position: relative; }
+.face { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.face text { font: 700 24px Score, sans-serif; fill: var(--cream); text-anchor: middle; dominant-baseline: central; }
+.mark circle { fill: #fff; stroke: #000; stroke-width: 1.5; } .mark path { stroke: #fff; stroke-width: 3; } .mark .tag { fill: var(--amber); } .mark text { fill: #17181a; font-size: 21px; }
+.qr { width: min(100%, 46dvh, 300px); margin: 0 auto; display: block; border-radius: 10px; }
+.call.idle { margin: auto; max-width: 20em; }
 .call { min-height: 40px; text-align: center; font: 700 32px/1.2 Score, sans-serif; } .call.bust { color: #ff6c6e; }
 .darts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; align-items: start; }
 .darts > div { display: grid; gap: 6px; }
@@ -82,4 +96,27 @@ dialog form, .keys { display: grid; gap: 12px; }
 .chart { width: 100%; height: auto; display: block; }
 .rank { font: 700 30px/1 Score, sans-serif; width: 30px; } .grow { flex: 1; min-width: 0; }
 .num { font-weight: 650; font-variant-numeric: tabular-nums; }
+/* Breit: Tablet als Anzeige oder Handy quer */
+@media (min-width: 740px) and (orientation: landscape) {
+  main.game { max-width: none; height: 100dvh; }
+  .game #play { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px 18px; }
+  .game .players { grid-column: 1; grid-row: 1; min-height: 0; } .game .players.n3 { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); overflow: auto; }
+  .game .faces { grid-column: 2; grid-row: 1 / 3; min-height: 0; } .game .end { grid-column: 1; grid-row: 2; }
+  .game .call.idle { grid-column: 1 / 3; grid-row: 1 / 3; }
+  .game .player { flex-direction: column; justify-content: space-evenly; text-align: center; padding: 10px 14px; }
+  .game .player b { font-size: 26px; } .game .player i { display: none; }
+  .game .n1 output, .game .n2 output { font-size: min(17vw, 27vh); line-height: .85; }
+  @media (min-height: 600px) {
+    .game .player dl { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; margin: 0; }
+    .player dt { font-size: 14px; opacity: .85; } .player dd { margin: 0; font: 700 26px/1.2 Score, sans-serif; }
+    .log { display: flex; justify-content: center; gap: 18px; width: 100%; padding: 0; list-style: none; font: 700 24px/1.2 Score, sans-serif; } .log li + li { opacity: .75; }
+  }
+  .game .dart { min-height: clamp(60px, 13vh, 110px); }
+  @media (max-height: 599px) {
+    .game .player { padding: 4px 10px; } .game .player b { font-size: 18px; } .game .player span { font-size: 13px; }
+    .game .n1 output, .game .n2 output { font-size: 21vh; } .game .end { gap: 6px; }
+    .game .call { min-height: 0; font-size: 22px; } .game .dart { min-height: 52px; font-size: 32px; } .game .row button { min-height: 44px; padding: 4px; }
+  }
+}
+@media (min-width: 600px) { .game { max-width: 760px; } dialog { margin: auto; border-radius: 20px; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

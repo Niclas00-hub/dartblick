@@ -1,20 +1,20 @@
-import { hit, MISS, label } from './board.js';
 import { playerStats } from './x01.js';
 import { Camera } from './camera.js';
 import { setupCamera } from './setup.js';
 import { Match } from './match.js';
+import { esc, one, STATES, snapshot, playHTML, playActions, perform } from './view.js';
+import { Host, Display, newLinkID, qrSVG } from './link.js';
 import { online, onlineReady } from './online.js';
 import { summary, share } from './log.js';
 import { settings, saveSettings, me, myIDs, guest, records } from './store.js';
 
 const app = document.getElementById('app'), dialog = document.getElementById('dialog');
 const $ = s => app.querySelector(s);
-const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const one = n => n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 let screen = 0; // steigt bei jedem Wechsel, damit alte Abfragen nichts mehr zeichnen
 
 function show(html, actions = {}) {
   app.innerHTML = html;
+  app.className = '';
   scrollTo(0, 0);
   bind(app, actions);
   return ++screen;
@@ -43,13 +43,14 @@ function home() {
       <button class="go" data-do="local">An einer Scheibe spielen</button>
       <button data-do="online">Online spielen</button>
       <button data-do="stats">Statistik und Bestenliste</button>
+      <button data-do="pair">Zweites Gerät als Anzeige</button>
     </div>
     <div class="group">
       <label>Kamera erkennt die Darts<input type="checkbox" data-set="useCamera" ${settings.useCamera ? 'checked' : ''}></label>
       <label>Punkte ansagen<input type="checkbox" data-set="announce" ${settings.announce ? 'checked' : ''}></label>
     </div>
     <div id="data" class="stack" hidden><button data-do="share"></button><p class="small">Enthält Bilder deiner Scheibe vor und nach den letzten Würfen. Damit lässt sich die Erkennung verbessern. Ohne Teilen bleibt alles auf dem Handy.</p></div>`, {
-    local, online: onlineScreen, stats: () => stats(),
+    local, online: onlineScreen, stats: () => stats(), pair,
     share: () => share().catch(e => { if (e.name !== 'AbortError') ask('Teilen hat nicht geklappt', e.message); }),
   });
   const at = screen;
@@ -98,8 +99,6 @@ function local() {
 
 // ---------------------------------------------------------------- Spiel
 
-const STATES = { starting: 'Kamera liest die leere Scheibe', ready: 'Bereit', moving: 'Bewegung', blocked: 'Sicht verdeckt', rotated: 'Bild gedreht, bitte Spiel neu starten', failed: 'Erkennung gestoppt, App neu laden' };
-
 async function play(options) {
   show('');
   let camera = null, view = null;
@@ -111,12 +110,13 @@ async function play(options) {
   document.addEventListener('visibilitychange', keepAwake);
   const close = () => {
     match.close(); camera?.stop();
+    command = null; host?.show(null);
     document.removeEventListener('visibilitychange', keepAwake);
     wake?.release();
     home();
   };
 
-  let calibration = null;
+  let calibration = null, cameraState = 'starting', state = null;
   if (settings.useCamera) {
     const video = document.createElement('video');
     Object.assign(video, { muted: true, playsInline: true, autoplay: true });
@@ -127,9 +127,10 @@ async function play(options) {
   }
 
   const rules = match.game.rules;
-  show(`<div class="bar"><button data-do="leave" aria-label="Spiel verlassen">✕</button><div class="title" id="title"></div></div>
+  show(`<div class="bar"><button data-do="leave" aria-label="Spiel verlassen">✕</button><div class="title" id="title"></div><button data-do="pair" class="text">Zweites Gerät</button></div>
     ${camera ? '<div class="cam"><div class="thumb"></div><div class="state" aria-live="polite"></div><button data-do="reread">Neu einlesen</button></div>' : ''}
     <div id="play"></div>`, {
+    pair,
     leave: async () => {
       if (match.game.finished || match.aborted || await ask('Spiel verlassen?', match.myID ? 'Das Online-Spiel wird für alle beendet.' : 'Der Spielstand geht verloren.', 'Verlassen', true)) close();
     },
@@ -141,80 +142,82 @@ async function play(options) {
     match.camera = camera;
     camera.detect(calibration, {
       onEvent: e => match.handle(e),
-      onState: s => { const el = $('.cam .state'); if (el) { el.textContent = STATES[s]; el.dataset.s = s; } },
+      onState: s => { cameraState = s; if (state) { state.camera = s; host?.show(state); } const el = $('.cam .state'); if (el) { el.textContent = STATES[s]; el.dataset.s = s; } },
     });
   }
 
-  const actions = {
-    next: () => match.next(), undo: () => match.undo(), close,
-    alt: (arg) => { const [i, n, m] = arg.split(',').map(Number); match.set(i, hit(n, m)); },
-    dart: i => keypad(match, +i),
-  };
+  const actions = { ...playActions(() => state, c => perform(match, c), dialog, bind), close };
   view = () => {
     if (!match.game.finished) camera?.setPlayer(match.game.currentPlayer.id);
-    $('#title').textContent = `${rules.startScore} · Leg ${match.game.leg + 1}`;
+    state = snapshot(match, camera ? cameraState : null);
+    $('#title').textContent = state.title;
     const el = $('#play');
-    el.innerHTML = playHTML(match, Boolean(camera));
+    el.innerHTML = playHTML(state);
     bind(el, actions);
+    host?.show(state);
   };
+  command = c => perform(match, c);
+  refresh = view;
+  app.className = 'game';
   view();
 }
 
-function playHTML(m, hasCamera) {
-  const g = m.game, live = m.live, p = m.preview;
-  const players = g.players.map((pl, i) => {
-    const on = i === g.current && !g.finished, s = playerStats([{ game: g }], new Set([pl.id]));
-    return `<div class="player ${on ? 'on' : ''}"><div><b>${esc(pl.name)}</b><span>Legs ${g.legsWon[i]}/${g.rules.legsToWin} · Ø ${one(s.average)}</span></div><output>${on && live.entries.length ? p.remaining : g.remaining[i]}</output></div>`;
-  }).join('');
-  const note = m.message ? `<p class="warn">${esc(m.message)}</p>` : '';
-  const top = `<div class="stack ${g.players.length <= 2 ? 'two' : ''}">${players}</div>${note}`;
+// ---------------------------------------------------------------- Zweites Gerät
 
-  if (g.finished || m.aborted) return `${top}<div class="stack end">
-    <div class="call">${g.finished ? esc(g.players[g.winner].name) + ' gewinnt!' : 'Das Spiel wurde beendet.'}</div>
-    ${g.finished && m.canUndo ? '<button data-do="undo">Letzte Aufnahme korrigieren</button>' : ''}
-    <button class="go" data-do="close" ${m.sending ? 'disabled' : ''}>Fertig</button></div>`;
+let host = null, command = null, refresh = null, paired = null;
+function startHost() {
+  host ??= new Host(settings.linkID, { command: c => command?.(c), changed: () => paired?.() });
+}
+const linkURL = () => `${location.origin}${location.pathname}#anzeige=${settings.linkID}`;
 
-  if (!m.myTurn) {
-    const last = g.visits.at(-1);
-    return `${top}<div class="stack end"><div class="call">${esc(g.currentPlayer.name)} wirft …</div>
-      ${last ? `<p style="text-align:center">Zuletzt ${last.darts.map(label).join('  ')} = ${last.scored}</p>` : ''}
-      ${m.canUndo ? '<button data-do="undo">Letzte Aufnahme zurücknehmen</button>' : ''}</div>`;
-  }
-
-  const call = live.waiting ? 'Ein Feld fehlt noch' : p.result === 'bust' ? 'Überworfen' : p.result === 'checkout' ? 'Leg gewonnen!'
-    : p.result === 'open' && m.checkout ? m.checkout.map(label).join('  ') : `${p.scored} Punkte`;
-  const darts = [0, 1, 2].map(i => {
-    const e = live.entries[i], next = !e && i === live.entries.length && m.canAdd;
-    const cls = !e ? '' : !e.hit ? 'unknown' : e.certain ? 'set' : 'unsure';
-    const alts = e && !e.certain ? e.alternatives.slice(0, 2).map(h => `<button class="alt" data-do="alt" data-arg="${i},${h.number},${h.multiplier}">${label(h)}</button>`).join('') : '';
-    return `<div><button class="dart ${cls}" data-do="dart" data-arg="${i}" ${e || next ? '' : 'disabled'} aria-label="Dart ${i + 1}: ${e ? e.hit ? label(e.hit) : 'unbekannt' : 'eingeben'}">${e ? e.hit ? label(e.hit) : '?' : next ? '+' : '–'}</button>${alts}</div>`;
-  }).join('');
-  return `${top}<div class="stack end"><div class="call ${p.result === 'bust' ? 'bust' : ''}">${call}</div><div class="darts">${darts}</div>
-    <div class="row"><button data-do="undo" ${m.canUndo ? '' : 'disabled'}>Rückgängig</button><button class="go" data-do="next" ${m.canCommit ? '' : 'disabled'}>Weiter</button></div>
-    <p class="small">${hasCamera ? 'Tippe auf einen Dart, um ihn zu ändern. Nach dem Ziehen geht es von selbst weiter.' : 'Tippe auf ein Feld, um den Wurf einzugeben.'}</p></div>`;
+async function pair() {
+  if (!settings.linkID) { settings.linkID = newLinkID(); saveSettings(); }
+  startHost();
+  const code = await qrSVG(linkURL()).catch(() => '');
+  dialog.innerHTML = `<div class="keys"><h2>Zweites Gerät als Anzeige</h2>
+    <p>Scanne den Code mit der Kamera des Tablets oder Handys. Es zeigt dann den Spielstand und kann Darts korrigieren.</p>
+    ${code}<p class="center" id="paired" aria-live="polite"></p>
+    <div class="row"><button data-do="fresh">Trennen</button><button class="go" data-do="ok">Fertig</button></div></div>`;
+  paired = () => {
+    const el = dialog.querySelector('#paired');
+    if (el) el.textContent = host?.connected ? 'Verbunden' : host?.problem ? 'Keine Verbindung zum Internet. Versuche es weiter …' : 'Warte auf das zweite Gerät …';
+  };
+  paired();
+  bind(dialog, {
+    ok: () => dialog.close(),
+    // Ein neuer Code sperrt alle bisher verbundenen Geräte aus.
+    fresh: () => { host?.close(); host = null; settings.linkID = null; saveSettings(); dialog.close(); },
+  });
+  dialog.onclose = () => { paired = null; };
+  dialog.showModal();
+  if (command) refresh();
 }
 
-function keypad(match, index) {
-  const entry = match.live.entries[index];
-  let mult = 1;
-  const pick = h => { dialog.close(); entry ? match.set(index, h) : match.add(h); };
+function display(id) {
+  let state = null, link = null;
+  show('<div class="bar"><div class="title" id="title">Dartblick</div><div class="state" id="link"></div></div><div id="play"></div>');
+  app.className = 'game';
+  const actions = playActions(() => state, c => link.send(c), dialog, bind);
+  let drawn = null;
   const draw = () => {
-    const key = (h, text = label(h)) => `<button data-do="pick" data-arg="${h.number},${h.multiplier}">${text}</button>`;
-    dialog.innerHTML = `<div class="keys">
-      ${entry?.alternatives.length ? `<p>Vielleicht</p><div class="grid three">${entry.alternatives.map(h => key(h)).join('')}</div>` : ''}
-      <div class="seg">${['Einfach', 'Doppel', 'Triple'].map((t, i) => `<button data-do="mult" data-arg="${i + 1}" aria-pressed="${mult === i + 1}">${t}</button>`).join('')}</div>
-      <div class="grid">${Array.from({ length: 20 }, (_, i) => key(hit(i + 1, mult))).join('')}</div>
-      <div class="grid three">${key(MISS, 'Daneben')}${key(hit(25))}${key(hit(25, 2))}</div>
-      <div class="row">${entry ? '<button data-do="remove">Dart entfernen</button>' : ''}<button data-do="cancel">Abbrechen</button></div></div>`;
-    bind(dialog, {
-      pick: a => { const [n, m] = a.split(',').map(Number); pick(hit(n, m)); },
-      mult: m => { mult = +m; draw(); }, cancel: () => dialog.close(),
-      remove: () => { dialog.close(); match.remove(index); },
-    });
+    const el = $('#play'), on = link?.connected, cam = state?.camera;
+    $('#title').textContent = state?.title ?? 'Dartblick';
+    $('#link').textContent = !on ? 'Verbinde …' : cam ? STATES[cam] : 'Verbunden';
+    $('#link').dataset.s = !on ? 'blocked' : cam ?? 'ready';
+    // Nur neu zeichnen, wenn sich etwas geändert hat, sonst gehen Tipper verloren.
+    const now = JSON.stringify([on, { ...state, camera: null }]);
+    if (now === drawn) return;
+    drawn = now;
+    el.innerHTML = state ? playHTML(state, true) : `<div class="call idle">${on ? 'Verbunden. Starte das Spiel auf dem Handy an der Scheibe.' : 'Verbinde mit dem Handy an der Scheibe … Dort muss Dartblick geöffnet sein.'}</div>`;
+    el.classList.toggle('off', !on && Boolean(state));
+    if (!on) el.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    bind(el, actions);
   };
+  link = new Display(id, { state: s => { if (dialog.open && s?.visit !== state?.visit) dialog.close(); state = s; draw(); }, changed: draw });
   draw();
-  dialog.onclose = null;
-  dialog.showModal();
+  const keepAwake = () => { if (!document.hidden) navigator.wakeLock?.request('screen').catch(() => {}); };
+  keepAwake();
+  document.addEventListener('visibilitychange', keepAwake);
 }
 
 // ---------------------------------------------------------------- Online
@@ -325,4 +328,10 @@ function chart(v) {
 
 navigator.serviceWorker?.register('sw.js').catch(() => {});
 navigator.storage?.persist?.().catch(() => {});
-home();
+const shown = /^#anzeige=([0-9a-f]{32})$/.exec(location.hash);
+if (shown) display(shown[1]);
+else {
+  home();
+  if (settings.linkID) startHost();
+}
+addEventListener('hashchange', () => location.reload());
