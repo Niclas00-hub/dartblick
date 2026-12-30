@@ -229,7 +229,7 @@ for (let x = -0.24; x <= 0.241; x += 0.08) for (let y = -0.45; y <= 0.151; y += 
 // Findet den Einstichpunkt. Weil die Kameraposition bekannt ist, lässt sich für jeden denkbaren Einstich
 // vorhersagen, wo Schaft und Flight erscheinen. Gesucht wird die Stelle, an der das am besten passt.
 const TIP_LENGTH = 17, TIP_SPREAD = 6; // sichtbare Stahlspitze in mm: breit angesetzt, wird je Spieler gelernt
-const AXIS = -30, LOW = 12, HIGH = 14, FRONT = 0.5, PRIOR = 1.5, CUT = 0.3, TIP = 1;
+const AXIS = -30, LOW = 12, HIGH = 14, FRONT = 0.5, PRIOR = 1.5, CUT = 0.3, TIP = 1, DEEP = 6, LONG = 20;
 
 export class DartLocator {
   constructor(foot, height) {
@@ -316,7 +316,7 @@ export class DartLocator {
     // Übliche Breite des dicken Teils; halb so breit gilt als Übergang zur Spitze.
     const thick = Array.from(width).filter(w => w >= 4.5).sort((p, q) => p - q);
     if (thick.length < 24) return null;
-    const limit = Math.max(5, Math.min(12, thick[thick.length * 0.6 | 0]) * 0.55), runs = [];
+    const limit = Math.max(5.5, Math.min(12, thick[thick.length * 0.6 | 0]) * 0.55), runs = [];
     for (let k = 0; k < COUNT; k++) {
       if (width[k] < limit) continue;
       const r = runs.at(-1);
@@ -346,7 +346,7 @@ export class DartLocator {
       if (l < 4) continue;
       let ahead = 0;
       for (let k = 2; k < 14; k++) ahead += evidence[Math.min(evidence.length - 1, j + k)] * STEP;
-      const s = sum - ahead * FRONT - Math.min(PRIOR * 4, PRIOR * ((l - this.tipLength) / this.tipSpread) ** 2);
+      const s = sum - ahead * FRONT - this.unlikely(l);
       if (!best || s > best.s) best = { s, j, l };
     }
     if (!best) return null;
@@ -358,6 +358,13 @@ export class DartLocator {
     let seen = 0;
     for (let j = 0; j < best.j; j++) seen += evidence[j] / best.j;
     return { score: best.s, seen, length: best.l, tip: toBoard(x, y), barrel: at };
+  }
+
+  // Wie sehr eine sichtbare Spitzenlänge gegen die gelernte spricht. Kürzer kommt vor (der Pfeil steckt tiefer),
+  // viel länger nicht, sobald die Länge gelernt ist.
+  unlikely(l) {
+    const off = l - this.tipLength, q = off < 0 ? off / Math.max(this.tipSpread, DEEP) : off / this.tipSpread;
+    return PRIOR * (off < 0 ? Math.min(4, q * q) : Math.min(this.tipSpread < TIP_SPREAD ? LONG : 4, q * q));
   }
 
   score(tx, ty, pose, d, needed) {
@@ -541,10 +548,10 @@ export class Detector {
   }
 
   // Jeder wirft andere Pfeile: Die sichtbare Spitzenlänge wird je Spieler aus klaren Würfen gelernt.
-  setPlayer(id) { this.player = id; this.tune(); }
+  setPlayer(id, lengths) { this.player = id; if (lengths) this.lengths.set(id, lengths); this.tune(); }
   learn() {
     const t = this.locator.last;
-    if (!(t.seen > 0.85)) return;
+    if (!(t.seen > 0.85) || t.length < 6 || t.length > 30) return; // halb verdeckte Pfeile verfälschen
     const list = this.lengths.get(this.player) ?? [];
     list.push(t.length);
     if (list.length > 15) list.shift();

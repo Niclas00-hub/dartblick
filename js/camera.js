@@ -2,6 +2,7 @@ import { solve, apply } from './homography.js';
 import { CAL_POINTS } from './board.js';
 import { cropFor } from './crop.js';
 import { turned } from './align.js';
+import { load, save } from './store.js';
 
 const FRAME_MS = 110;
 
@@ -87,7 +88,7 @@ export class Camera {
     const run = ++this.run;
     this.worker?.terminate();
     const worker = this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    if (this.player) worker.postMessage({ type: 'player', id: this.player });
+    this.tellPlayer();
     let busy = false, state = null, setup = null, blockedSince = 0;
     const report = s => { if (s !== state) onState(state = s); };
     report('starting');
@@ -101,6 +102,8 @@ export class Camera {
         else if (!blockedSince) blockedSince = performance.now();
         else if (performance.now() - blockedSince > 2500) { blockedSince = performance.now(); again(); }
       }
+      const learned = data.event?.learned;
+      if (learned?.player && learned.lengths) save('spitzen', { ...load('spitzen', {}), [learned.player]: learned.lengths });
       if (data.event) onEvent(data.event);
     };
     worker.onerror = () => { if (run === this.run) report('failed'); };
@@ -145,7 +148,11 @@ export class Camera {
   setPlayer(id) {
     if (id === this.player) return;
     this.player = id;
-    this.worker?.postMessage({ type: 'player', id });
+    this.tellPlayer();
+  }
+  // Das Gelernte bleibt über Spiele und Neustarts hinweg gespeichert.
+  tellPlayer() {
+    if (this.player) this.worker?.postMessage({ type: 'player', id: this.player, lengths: load('spitzen', {})[this.player] });
   }
   // Leere Scheibe und letztes ruhiges Bild, wenn ein Dart übersehen wurde
   views() {

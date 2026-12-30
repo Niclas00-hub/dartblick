@@ -1,19 +1,17 @@
 import { Detector, toRGB } from './detector.js';
 import { findBoard } from './finder.js';
 
-let detector = null, player = null;
+let detector = null, player = null, known = null;
 onmessage = ({ data }) => {
   if (data.type === 'find') {
     postMessage({ found: findBoard(new Uint8ClampedArray(data.pixels), data.w, data.h) });
   } else if (data.type === 'setup') {
-    const lengths = detector?.lengths;
     detector = new Detector(data.m, data.foot, data.camHeight);
-    if (lengths) detector.lengths = lengths;
-    detector.setPlayer(player);
+    detector.setPlayer(player, known);
   } else if (data.type === 'aim') {
     detector?.aim(data.m, data.foot, data.camHeight);
   } else if (data.type === 'player') {
-    player = data.id; detector?.setPlayer(player);
+    player = data.id; known = data.lengths; detector?.setPlayer(player, known);
   } else if (data.type === 'reset') {
     detector?.reset();
   } else if (data.type === 'frame') {
@@ -22,6 +20,7 @@ onmessage = ({ data }) => {
     const event = detector?.process({ data: luma, w: data.w, h: data.h, rgba }, data.time) ?? null;
     if (event && event.type !== 'cleared') {
       event.views = { from: toRGB(detector.evidence.from), to: toRGB(detector.evidence.to) };
+      event.learned = { player, lengths: known = detector.lengths.get(player) ?? known };
       const { foot, height, tipLength, last } = detector.locator;
       event.pose = { foot, height, tipLength, seen: last?.seen, length: last?.length };
     }
