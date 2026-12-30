@@ -39,6 +39,11 @@ Wackelt die Kamera beim Spielen, rechnet die App das heraus. Wird das Stativ ver
 Gelbe Darts sind unsicher, darunter stehen die wahrscheinlichsten Alternativen. Sind alle Darts gezogen, wird die
 Aufnahme übernommen. Bouncer sieht die Kamera nicht, sie zählen 0.
 
+## Erkennung verbessern
+
+Korrigiere falsche Würfe im Spiel. Auf der Startseite lassen sich die letzten 40 Würfe dann über „Testdaten teilen“
+als Datei verschicken: Bilder der Scheibe vor und nach jedem Wurf, das erkannte und das richtige Feld.
+
 ## Aufbau
 
 Reines HTML, CSS und JavaScript ohne Build-Schritt. `js/finder.js` findet die Scheibe,

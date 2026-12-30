@@ -71,6 +71,8 @@ export class Scene {
     });
     for (let i = 0; i < img.length; i++) img[i] *= shade[i];
     for (const d of darts) this.parts(d, (x, y, z, r, v) => { const p = this.project(x, y, z); disc(p, r * focal / p.depth, (i, c) => { img[i] = img[i] * (1 - c) + v * c; }); });
+    this.lit = Float32Array.from(this.hue);
+    for (const d of darts) this.parts(d, (x, y, z, r) => { const p = this.project(x, y, z); disc(p, r * focal / p.depth, (i, c) => { this.lit[i] *= 1 - c; }); });
     if (hand) for (let y = h * .3 | 0; y < h * .8; y++) for (let x = w * .25 | 0; x < w * .85; x++) img[y * w + x] = 150 + (x + y) % 17;
     return Uint8ClampedArray.from(img, v => 255 * (v / 255 * exposure) ** (1 / (1 + (exposure - 1) * .3)) + g.gauss() * noise);
   }
@@ -79,7 +81,7 @@ export class Scene {
 // Farbbild aus der Helligkeit, für die Suche nach der Scheibe
 export function colored(scene, gray) {
   const out = new Uint8ClampedArray(gray.length * 4);
-  for (let i = 0; i < gray.length; i++) { const v = gray[i], c = scene.hue[i]; out.set([v + 70 * c, v - 45 * c, v - 25 * Math.abs(c), 255], i * 4); }
+  for (let i = 0; i < gray.length; i++) { const v = gray[i], c = (scene.lit ?? scene.hue)[i]; out.set([v + 70 * c, v - 45 * c, v - 25 * Math.abs(c), 255], i * 4); }
   return out;
 }
 

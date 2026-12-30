@@ -2,7 +2,7 @@
 const CACHE = 'dartblick';
 const FILES = ['./', 'style.css', 'config.js', 'manifest.webmanifest', 'fonts/barlow-condensed-latin-700-normal.woff2',
   'icons/180.png', 'icons/192.png',
-  ...['align', 'app', 'board', 'camera', 'checkout', 'crop', 'detector', 'finder', 'homography', 'live', 'match', 'online', 'setup', 'store', 'worker', 'x01'].map(f => `js/${f}.js`)];
+  ...['align', 'app', 'board', 'camera', 'checkout', 'crop', 'detector', 'finder', 'homography', 'live', 'log', 'match', 'online', 'setup', 'store', 'worker', 'x01'].map(f => `js/${f}.js`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

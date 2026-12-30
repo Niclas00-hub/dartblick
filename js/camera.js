@@ -91,6 +91,7 @@ export class Camera {
     const report = s => { if (s !== state) onState(state = s); };
     report('starting');
     worker.onmessage = ({ data }) => {
+      if ('views' in data) { this.gotViews?.(data); return; }
       busy = false;
       if (run !== this.run) return;
       if (data.state) {
@@ -138,6 +139,15 @@ export class Camera {
       worker.postMessage({ type: 'frame', pixels, w: outW, h: outH, time: performance.now() / 1000 }, [pixels]);
     };
     tick();
+  }
+  // Leere Scheibe und letztes ruhiges Bild, wenn ein Dart übersehen wurde
+  views() {
+    return new Promise(resolve => {
+      if (!this.worker) { resolve(null); return; }
+      this.gotViews = resolve;
+      setTimeout(() => resolve(null), 3000);
+      this.worker.postMessage({ type: 'views' });
+    });
   }
   async reread() {
     await this.lock(false);

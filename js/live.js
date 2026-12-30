@@ -11,7 +11,7 @@ export class LiveVisit {
   add(hit, game) { if (this.canAdd(game)) this.entries.push(manual(hit)); }
   set(i, hit, game) {
     if (!this.entries[i]) return;
-    this.entries[i] = manual(hit);
+    this.entries[i] = { ...manual(hit), log: this.entries[i].log };
     // Nach einer Korrektur kann die Aufnahme schon früher zu Ende sein.
     if (!this.unknown) this.entries.length = game.evaluate(this.hits).darts.length;
   }
@@ -25,8 +25,8 @@ export class LiveVisit {
       return this.finish();
     }
     if (this.canAdd(game)) {
-      this.entries.push(event.type === 'dart' ? { hit: event.hit, alternatives: event.alternatives, certain: event.certain }
-        : { hit: null, alternatives: [], certain: false });
+      this.entries.push(event.type === 'dart' ? { hit: event.hit, alternatives: event.alternatives, certain: event.certain, log: event.log }
+        : { hit: null, alternatives: [], certain: false, log: event.log });
     }
     return null;
   }

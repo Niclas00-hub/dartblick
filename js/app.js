@@ -4,6 +4,7 @@ import { Camera } from './camera.js';
 import { setupCamera } from './setup.js';
 import { Match } from './match.js';
 import { online, onlineReady } from './online.js';
+import { summary, share } from './log.js';
 import { settings, saveSettings, me, myIDs, guest, records } from './store.js';
 
 const app = document.getElementById('app'), dialog = document.getElementById('dialog');
@@ -46,7 +47,17 @@ function home() {
     <div class="group">
       <label>Kamera erkennt die Darts<input type="checkbox" data-set="useCamera" ${settings.useCamera ? 'checked' : ''}></label>
       <label>Punkte ansagen<input type="checkbox" data-set="announce" ${settings.announce ? 'checked' : ''}></label>
-    </div>`, { local, online: onlineScreen, stats: () => stats() });
+    </div>
+    <div id="data" class="stack" hidden><button data-do="share"></button><p class="small">Enthält Bilder deiner Scheibe vor und nach den letzten Würfen. Damit lässt sich die Erkennung verbessern. Ohne Teilen bleibt alles auf dem Handy.</p></div>`, {
+    local, online: onlineScreen, stats: () => stats(),
+    share: () => share().catch(e => { if (e.name !== 'AbortError') ask('Teilen hat nicht geklappt', e.message); }),
+  });
+  const at = screen;
+  summary().then(n => {
+    if (at !== screen || !n.all) return;
+    $('#data').hidden = false;
+    $('#data button').textContent = `Testdaten teilen (${n.all} ${n.all === 1 ? 'Wurf' : 'Würfe'}, ${n.fixed} korrigiert)`;
+  });
   $('#name').oninput = e => { settings.name = e.target.value; saveSettings(); };
   app.querySelectorAll('[data-set]').forEach(i => { i.onchange = () => { settings[i.dataset.set] = i.checked; saveSettings(); }; });
 }
@@ -127,6 +138,7 @@ async function play(options) {
   if (camera) {
     $('.thumb').append(camera.video);
     camera.video.play().catch(() => {});
+    match.camera = camera;
     camera.detect(calibration, {
       onEvent: e => match.handle(e),
       onState: s => { const el = $('.cam .state'); if (el) { el.textContent = STATES[s]; el.dataset.s = s; } },

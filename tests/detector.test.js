@@ -60,7 +60,7 @@ for (const [label, amp] of [['leichtes Wackeln', 4], ['starkes Wackeln', 14]]) t
         time += .11;
         const t = time * 9, k = amp * (0.6 + 0.4 * Math.sin(time));
         const e0 = performance.now();
-        const e = det.process(shaken(img, s.w, s.h, crop, { dx: Math.sin(t) * k + g.gauss() * amp / 8, dy: Math.sin(t * 1.7) * k * .7, rot: Math.sin(t * .6) * amp / 4000, zoom: 1 + Math.sin(t * .4) * amp / 6000, blur: amp / 6 }, s.hue), time);
+        const e = det.process(shaken(img, s.w, s.h, crop, { dx: Math.sin(t) * k + g.gauss() * amp / 8, dy: Math.sin(t * 1.7) * k * .7, rot: Math.sin(t * .6) * amp / 4000, zoom: 1 + Math.sin(t * .4) * amp / 6000, blur: amp / 6 }, s.lit), time);
         slow = Math.max(slow, performance.now() - e0);
         if (e) ev.push(e);
       }
@@ -89,7 +89,7 @@ for (const [label, amp] of [['leichtes Wackeln', 4], ['starkes Wackeln', 14]]) t
 test('Stoß ans Stativ: verloren, neu gefunden, weiter', () => {
   const s = new Scene([600, 60, -600], 1400), g = rng(5), crop = cropFor(s.calibration(0, g, 1), s.w, s.h), det = new Detector(crop.m, crop.foot, crop.camHeight);
   let time = 0;
-  const feed = (img, how, n = 12, c = crop) => { const ev = []; for (let i = 0; i < n; i++) { time += .11; const e = det.process(shaken(img, s.w, s.h, c, how, s.hue), time); if (e) ev.push(e); } return ev; };
+  const feed = (img, how, n = 12, c = crop) => { const ev = []; for (let i = 0; i < n; i++) { time += .11; const e = det.process(shaken(img, s.w, s.h, c, how, s.lit), time); if (e) ev.push(e); } return ev; };
   const d = randomDart(g, []);
   assert.deepEqual(feed(s.render([], g)), []);
   assert.equal(feed(s.render([d], g)).length, 1);
@@ -113,8 +113,8 @@ test('simulierte Aufnahmen mit nachregelnder Belichtung', () => {
     const det = new Detector(crop.m, crop.foot, crop.camHeight);
     let time = 0, right = 0, reach = 0, sure = 0, sureRight = 0, total = 0, ms = 0;
     const errors = [];
-    const feed = full => { const img = shaken(full, s.w, s.h, crop, {}, s.hue), ev = []; for (let i = 0; i < 6; i++) { time += .1; const t = performance.now(), e = det.process(img, time); ms = Math.max(ms, performance.now() - t); if (e) ev.push(e); } return ev; };
-    assert.deepEqual(feed(s.render([], g)), []);
+    const feed = full => { const img = shaken(full, s.w, s.h, crop, {}, s.lit), ev = []; for (let i = 0; i < 6; i++) { time += .1; const t = performance.now(), e = det.process(img, time); ms = Math.max(ms, performance.now() - t); if (e) ev.push(e); } return ev; };
+    for (let k = 0; k < 3; k++) assert.deepEqual(feed(s.render([], g)), []); // leere Scheibe einlesen
     for (let v = 0; v < VISITS; v++) {
       const darts = [], ex = () => ({ exposure: 1 + (g() - .5) * .16 });
       for (let k = 0; k < 3; k++) {

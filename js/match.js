@@ -2,6 +2,7 @@ import { X01 } from './x01.js';
 import { LiveVisit } from './live.js';
 import { checkout } from './checkout.js';
 import { online, gameOf } from './online.js';
+import { record, correct, name } from './log.js';
 import { settings, upsertRecord, removeRecord } from './store.js';
 
 const wait = s => new Promise(r => setTimeout(r, s * 1000));
@@ -44,23 +45,36 @@ export class Match {
 
   handle(event) {
     if (!this.myTurn || this.sending) return;
+    if (event.views && this.live.canAdd(this.game)) {
+      event.log = crypto.randomUUID();
+      record(event.log, event.views, { kind: event.type, found: event.hit ? name(event.hit) : null, tip: event.tip ?? null, pose: event.pose });
+    }
     const darts = this.live.handle(event, this.game);
     if (darts) this.commit(darts); else this.announce();
     this.onChange();
   }
   add(hit) {
     if (!this.canAdd) return;
+    // Von Hand ergänzt, obwohl die Kamera läuft: Dann hat sie den Dart übersehen.
+    this.camera?.views().then(d => {
+      if (!d?.views) return;
+      const id = crypto.randomUUID();
+      record(id, d.views, { kind: 'missed', found: null, tip: null, pose: d.pose });
+      correct(id, name(hit));
+    });
     this.live.add(hit, this.game);
     this.announce(); this.onChange();
   }
   set(i, hit) {
     if (!this.myTurn || this.sending) return;
+    const log = this.live.entries[i]?.log;
+    if (log) correct(log, name(hit));
     this.live.set(i, hit, this.game);
     const darts = this.live.waiting ? this.live.finish() : null; // schon gezogen, nur dieses Feld fehlte noch
     if (darts) this.commit(darts); else this.announce();
     this.onChange();
   }
-  remove(i) { if (!this.sending) { this.live.remove(i); this.onChange(); } }
+  remove(i) { if (!this.sending) { if (this.live.entries[i]?.log) correct(this.live.entries[i].log, name(null)); this.live.remove(i); this.onChange(); } }
   next() {
     if (!this.canCommit) return;
     this.commit(this.live.finish());
