@@ -24,7 +24,7 @@ button:disabled { opacity: .4; cursor: default; }
 .group { background: var(--panel); border-radius: 14px; padding: 0 16px; }
 .group > * { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 8px 0; }
 .group > * + * { border-top: 1px solid var(--line); }
-input[type=text] { width: 100%; min-height: 52px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 17px; }
+input:is([type=text], [type=email], [type=password]) { width: 100%; min-height: 52px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 17px; }
 input[type=checkbox] { appearance: none; flex: none; width: 52px; height: 32px; border-radius: 16px; background: #55595e; position: relative; cursor: pointer; transition: background .15s; }
 input[type=checkbox]::after { content: ''; position: absolute; inset: 3px auto 3px 3px; width: 26px; border-radius: 50%; background: #fff; transition: translate .15s; }
 input[type=checkbox]:checked { background: var(--green); }
@@ -124,3 +124,15 @@ dialog form, .keys { display: grid; gap: 12px; }
 .scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .scan i { position: absolute; inset: 0; margin: auto; width: min(70%, 260px); aspect-ratio: 1; border: 3px solid var(--amber); border-radius: 18px; }
 .call.idle button { display: block; margin: 20px auto 0; font: 650 17px/1.4 system-ui, -apple-system, sans-serif; }
+
+.avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; object-fit: cover; display: inline-grid; place-items: center; background: #3a4a42; color: #fff; font: 700 24px/1 Score, sans-serif; }
+.portrait { display: flex; align-items: center; gap: 18px; } .portrait .avatar { width: 104px; height: 104px; font-size: 54px; } .portrait .stack { flex: 1; }
+.button { position: relative; display: grid; place-items: center; min-height: 52px; border-radius: 12px; background: var(--panel); font-weight: 650; cursor: pointer; }
+.button input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; } .button:focus-within { outline: 3px solid var(--amber); outline-offset: 2px; }
+.me { display: flex; align-items: center; gap: 14px; text-align: left; padding: 12px 16px; } .me .avatar { width: 56px; height: 56px; font-size: 30px; } .me b, .me small { display: block; } .me b { font-size: 20px; } .me small { font-size: 15px; font-weight: 500; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .me .grow { min-width: 0; }
+.who2 { display: flex; align-items: center; gap: 12px; } .right { text-align: right; overflow-wrap: anywhere; }
+.group > button { width: 100%; padding: 8px 0; border-radius: 0; background: none; text-align: left; font-weight: 500; } .group > button.who2 { justify-content: flex-start; }
+.entry .avatar { width: 40px; height: 40px; font-size: 22px; }
+select { min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+.player b { display: flex; align-items: center; justify-content: inherit; gap: 8px; } .n2 .player b { justify-content: center; } .player b u { text-decoration: none; overflow: hidden; text-overflow: ellipsis; } .player b .avatar { width: 30px; height: 30px; font-size: 18px; }
+@media (min-width: 740px) and (min-height: 600px) and (orientation: landscape) { .game .player b { justify-content: center; } .game .player b .avatar { width: 52px; height: 52px; } }

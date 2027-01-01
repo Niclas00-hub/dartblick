@@ -10,6 +10,13 @@ const FACE = `<circle r="212" fill="#0b0c0d"/>${ORDER.map((n, i) => {
 }).join('')}<g fill="none" stroke="#8d9094" stroke-width="1">${[R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut].map(r => `<circle r="${r}"/>`).join('')}</g>
 <circle r="${R.outer}" fill="${GREEN}" stroke="#8d9094"/><circle r="${R.bull}" fill="${RED}"/>`;
 
+// Profilbild oder der Anfangsbuchstabe. Das Bild muss vorher geprüft sein (safeImage).
+export function avatarHTML(image, name) {
+  if (image) return `<img class="avatar" src="${image}" alt="">`;
+  const c = ([...(name ?? '').trim()][0] ?? '?').toUpperCase();
+  return `<span class="avatar" aria-hidden="true">&#${c.codePointAt(0)};</span>`;
+}
+
 // Wo ein Dart eingezeichnet wird: an der erkannten Spitze. Von Hand eingegebene oder in ein anderes Feld
 // korrigierte Darts haben keine passende Stelle und kommen in die Mitte ihres Felds.
 export function markOf({ hit, tip }) {

@@ -2,18 +2,12 @@ import { X01 } from './x01.js';
 import { LiveVisit } from './live.js';
 import { checkout } from './checkout.js';
 import { online, gameOf } from './online.js';
+import { say } from './speech.js';
 import { record, correct, name } from './log.js';
-import { settings, upsertRecord, removeRecord } from './store.js';
+import { upsertRecord, removeRecord } from './store.js';
 
 const wait = s => new Promise(r => setTimeout(r, s * 1000));
 
-export function say(text) {
-  if (!settings.announce || !window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'de-DE';
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
-}
 const sayVisit = v => say(v.result === 'bust' ? 'Überworfen' : v.result === 'checkout' ? `${v.scored}. Leg gewonnen!` : `${v.scored}`);
 
 // Ein laufendes Spiel, lokal oder online. onChange zeichnet die Ansicht neu.

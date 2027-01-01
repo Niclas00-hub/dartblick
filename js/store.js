@@ -10,7 +10,8 @@ export function save(name, value) {
 
 export const settings = {
   name: '', localID: crypto.randomUUID(), onlineID: null, announce: true, useCamera: true,
-  rules: { startScore: 501, doubleOut: true, legsToWin: 2 }, guests: [], calibration: null, linkID: null, displayID: null,
+  rules: { startScore: 501, doubleOut: true, legsToWin: 2 }, guests: [], calibration: null, linkID: null, displayID: null, displaySound: true,
+  accountID: null, syncedAt: null, profile: { avatar: null, motto: '', darts: '', double: '' }, profileDirty: false, matchID: null,
   ...load('settings', {}),
 };
 export const saveSettings = () => save('settings', settings);
@@ -22,13 +23,18 @@ export const myIDs = () => new Set([settings.localID, settings.onlineID].filter(
 export const guest = name => ({ id: 'gast:' + name.toLowerCase(), name });
 
 export const records = load('records', []).map(r => ({ ...r, game: X01.from(r.game) }));
-export function upsertRecord(r) {
-  removeRecord(r.id);
-  records.push(r);
-  records.sort((a, b) => a.date - b.date);
-  save('records', records);
+export const hooks = { changed: null }; // meldet eigene Änderungen an den Abgleich
+export function upsertRecord(r) { putRecord(r.id, r); hooks.changed?.(r.id); }
+// Ohne Meldung: für Einträge, die vom Server kommen. data = null löscht.
+export function putRecord(id, data) {
+  const r = data && { ...data, game: data.game instanceof X01 ? data.game : X01.from(data.game) };
+  const i = records.findIndex(x => x.id === id);
+  if (i >= 0) records.splice(i, 1);
+  if (r) { records.push(r); records.sort((a, b) => a.date - b.date); }
+  if (r || i >= 0) save('records', records);
 }
+export function replaceRecords(list) { records.splice(0, records.length, ...list); save('records', records); }
 export function removeRecord(id) {
   const i = records.findIndex(r => r.id === id);
-  if (i >= 0) { records.splice(i, 1); save('records', records); }
+  if (i >= 0) { records.splice(i, 1); save('records', records); hooks.changed?.(id); }
 }

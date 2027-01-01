@@ -1,7 +1,8 @@
 # Dartblick
 
 Web-App, die Steeldarts mit der iPhone-Kamera erkennt und 301/501 zählt: allein, mit Freunden an einer Scheibe oder
-online mit Spielcode. Kamerabilder bleiben auf dem Handy, online werden nur Name und Punkte übertragen.
+online mit Spielcode. Kamerabilder bleiben auf dem Handy. Mit Konto liegen E-Mail, Profil und Spiele in eurem
+Supabase-Projekt.
 
 ## Installieren
 
@@ -16,15 +17,25 @@ Neue Versionen kommen beim nächsten Start von selbst.
 Alle Dateien in ein öffentliches GitHub-Repository auf den Branch `main` legen, dann unter **Settings > Pages** als
 Quelle „Deploy from a branch“, `main` und `/ (root)` wählen. Der Link lautet `https://NAME.github.io/REPOSITORY/`.
 
-## Online-Spiele einrichten (einmal für alle)
+## Konten und Online-Spiele einrichten (einmal für alle)
 
-1. Bei [Supabase](https://supabase.com) ein kostenloses Projekt anlegen.
-2. Im **SQL Editor** den Inhalt von `supabase/schema.sql` ausführen.
-3. Unter **Authentication > Sign In / Providers** „Allow anonymous sign-ins“ einschalten.
+1. Bei [Supabase](https://supabase.com) ein kostenloses Projekt anlegen, Region Frankfurt.
+2. Im **SQL Editor** den Inhalt von `supabase/schema.sql` ausführen. Nach Updates der Datei einfach noch einmal.
+3. Unter **Authentication > Sign In / Providers > Email** „Confirm email“ ausschalten. Der eingebaute Mailversand
+   von Supabase erreicht nur Mitglieder des Projekts, deine Freunde bekämen die Bestätigung nie.
 4. In `config.js` die Projekt-URL (`https://….supabase.co`) und den *Publishable Key* eintragen.
    Niemals den *Secret Key*: Die Datei ist öffentlich.
+5. Haben sich alle registriert, unter **Authentication > Sign In / Providers** „Allow new users to sign up“ ausschalten.
 
-Kostenlose Supabase-Projekte pausieren nach etwa einer Woche ohne Nutzung und lassen sich im Dashboard wieder starten.
+Die Tabellen sind von außen gesperrt, die App kommt nur über geprüfte Funktionen an die Daten. Kostenlose
+Supabase-Projekte pausieren nach etwa einer Woche ohne Nutzung und lassen sich im Dashboard wieder starten.
+
+Passwort vergessen? Im SQL Editor ein neues setzen (Adresse und Passwort anpassen):
+
+```sql
+update auth.users set encrypted_password = extensions.crypt('NEUES-PASSWORT', extensions.gen_salt('bf'))
+where email = 'freund@example.com';
+```
 
 ## Kamera aufstellen
 
@@ -44,6 +55,8 @@ Kostenlose Supabase-Projekte pausieren nach etwa einer Woche ohne Nutzung und la
 Es zeigt Spielstand, Werte und die Scheibe mit den Darts und kann Würfe ändern, ergänzen und zurücknehmen. Beide Geräte
 brauchen Internet und sind am besten im selben WLAN. Die Kopplung bleibt auch nach einem Neustart bestehen, bis man auf dem
 Handy „Trennen“ oder auf der Anzeige ✕ tippt.
+
+Die Ansage kommt vom zweiten Gerät, solange dort „Ton an“ steht, sonst vom Handy.
 
 Die Geräte sprechen direkt und verschlüsselt miteinander (WebRTC). Nur der Verbindungsaufbau läuft über den kostenlosen
 öffentlichen Server von [PeerJS](https://peerjs.com). `lib/` enthält PeerJS, qrcode-generator (beide MIT-Lizenz) und jsQR (Apache 2.0).

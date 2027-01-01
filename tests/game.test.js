@@ -73,3 +73,10 @@ test('Eingaben vom zweiten Gerät treffen nie die falsche Aufnahme und werden ge
   perform(match, { visit: 2, do: 'set', i: 0, hit: { number: 20, multiplier: 3 } });
   assert.deepEqual(done, [[0, { number: 20, multiplier: 3 }]]);
 });
+
+test('Nur echte kleine JPEGs werden als Profilbild angezeigt', async () => {
+  globalThis.addEventListener ??= () => {}; globalThis.document ??= { addEventListener() {} };
+  const { safeImage } = await import('../js/account.js');
+  assert.ok(safeImage('data:image/jpeg;base64,/9j/4AAQ=='));
+  for (const s of [null, 5, 'https://x.de/a.jpg', 'data:image/svg+xml;base64,AAAA', 'data:image/jpeg;base64,AA" onerror="x', 'data:image/jpeg;base64,' + 'A'.repeat(20000)]) assert.equal(safeImage(s), null);
+});

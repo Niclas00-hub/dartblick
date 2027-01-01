@@ -44,7 +44,7 @@ class Link {
   }
   attach(c) {
     c.on('open', () => { this.links.set(c, Date.now()); this.problem = null; this.opened?.(c); this.changed?.(); });
-    c.on('data', d => { if (!this.links.has(c)) return; this.links.set(c, Date.now()); if (d !== 'da') this.receive(d); });
+    c.on('data', d => { if (!this.links.has(c)) return; this.links.set(c, Date.now()); if (d !== 'da') this.receive(d, c); });
     c.on('close', () => this.drop(c));
     c.on('error', () => this.drop(c));
   }
@@ -67,16 +67,34 @@ class Link {
 
 // Das Handy an der Scheibe. Schickt jeden neuen Stand, bekommt Eingaben zurück.
 export class Host extends Link {
-  constructor(id, { command, changed }) { super(id); this.receive = d => command?.(d); this.changed = changed; this.state = null; }
+  constructor(id, { command, changed }) {
+    super(id);
+    this.receive = (d, c) => { if (typeof d?.sound === 'boolean') c.loud = d.sound; else command?.(d); };
+    this.changed = changed; this.state = null; this.faces = new Map();
+  }
   create(Peer) { return new Peer(PREFIX + this.id, options()); }
   ready(peer) { peer.on('open', () => { this.problem = null; this.changed?.(); }); peer.on('connection', c => this.attach(c)); }
-  opened(c) { c.send({ state: this.state }); }
+  opened(c) { for (const face of this.faces) c.send({ face }); c.send({ state: this.state }); }
+  // Bilder gehen einzeln und nur bei Änderung, eine Nachricht darf höchstens 16 KB haben.
+  face(id, src) { if ((this.faces.get(id) ?? null) === src) return; this.faces.set(id, src); this.send({ face: [id, src] }); }
+  // Spricht ein zweites Gerät? Dann bleibt das Handy still.
+  say(text) {
+    const loud = [...this.links.keys()].filter(c => c.loud);
+    for (const c of loud) try { c.send({ say: text }); } catch { this.drop(c); }
+    return loud.length > 0;
+  }
   show(state) { this.state = state; this.send({ state }); }
 }
 
 // Das zweite Gerät
 export class Display extends Link {
-  constructor(id, { state, changed }) { super(id); this.redial = true; this.receive = d => { if ('state' in Object(d)) state(d.state); }; this.changed = changed; }
+  constructor(id, { state, face, say, changed }) {
+    super(id); this.redial = true; this.sound = false;
+    this.receive = d => { d = Object(d); if ('state' in d) state(d.state); else if (Array.isArray(d.face)) face(...d.face); else if (typeof d.say === 'string') say(d.say); };
+    this.changed = changed;
+  }
+  opened(c) { c.send({ sound: this.sound }); }
+  setSound(on) { this.sound = on; this.send({ sound: on }); }
   create(Peer) { return new Peer(options()); }
   ready(peer) {
     peer.on('open', () => {

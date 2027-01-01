@@ -1,7 +1,7 @@
 // Spielansicht. Handy und zweites Gerät zeichnen dieselbe Momentaufnahme.
 import { hit, MISS, label, same } from './board.js';
 import { playerStats } from './x01.js';
-import { faceSVG, markOf } from './face.js';
+import { faceSVG, markOf, avatarHTML } from './face.js';
 
 export const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 export const one = n => n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -15,7 +15,7 @@ export function snapshot(m, camera) {
     visit: g.visits.length, title: `${g.rules.startScore} · Leg ${g.leg + 1}`, legsToWin: g.rules.legsToWin, camera: camera ?? null,
     players: g.players.map((pl, i) => {
       const on = i === g.current && !g.finished, s = playerStats([{ game: g }], new Set([pl.id]));
-      return { name: pl.name, on, legs: g.legsWon[i], rest: on && live.entries.length ? p.remaining : g.remaining[i],
+      return { id: pl.id, name: pl.name, on, legs: g.legsWon[i], rest: on && live.entries.length ? p.remaining : g.remaining[i],
         average: s.average, first9: s.first9, quote: s.tries ? s.legs / s.tries : null,
         visits: g.visits.filter(v => v.playerID === pl.id && v.leg === g.leg).slice(-6).reverse().map(v => v.scored) };
     }),
@@ -27,9 +27,10 @@ export function snapshot(m, camera) {
   };
 }
 
-export function playHTML(s, remote) {
+// image: Kennung des Spielers -> geprüftes Profilbild oder null
+export function playHTML(s, remote, image = () => null) {
   const players = `<div class="players n${Math.min(3, s.players.length)}">${s.players.map(p => `<div class="player ${p.on ? 'on' : ''}">
-    <div class="who"><b>${esc(p.name)}</b><span>Legs ${p.legs}/${s.legsToWin}<i> · Ø ${one(p.average)}</i></span></div><output>${p.rest}</output>
+    <div class="who"><b>${image(p.id) ? avatarHTML(image(p.id), p.name) : ''}<u>${esc(p.name)}</u></b><span>Legs ${p.legs}/${s.legsToWin}<i> · Ø ${one(p.average)}</i></span></div><output>${p.rest}</output>
     <ol class="log" aria-label="Letzte Aufnahmen">${p.visits.map(v => `<li>${v}</li>`).join('') || '<li>–</li>'}</ol>
     <dl><div><dt>Schnitt</dt><dd>${one(p.average)}</dd></div><div><dt>First 9</dt><dd>${one(p.first9)}</dd></div><div><dt>Checkout</dt><dd>${p.quote === null ? '–' : Math.round(p.quote * 100) + ' %'}</dd></div></dl></div>`).join('')}</div>`;
   const note = s.message ? `<p class="warn">${esc(s.message)}</p>` : '';

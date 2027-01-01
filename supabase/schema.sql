@@ -6,6 +6,20 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   name text not null check (char_length(name) between 1 and 24)
 );
+alter table public.profiles
+  add column if not exists avatar text check (avatar is null or (char_length(avatar) <= 16000 and avatar ~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$')),
+  add column if not exists motto text not null default '' check (char_length(motto) <= 60),
+  add column if not exists darts text not null default '' check (char_length(darts) <= 40),
+  add column if not exists double text not null default '' check (char_length(double) <= 4);
+-- Alle beendeten Spiele eines Kontos, auch die an einer Scheibe. Gelöschte bleiben als Merker ohne Inhalt.
+create table if not exists public.games (
+  owner uuid not null references auth.users(id) on delete cascade,
+  id uuid not null,
+  data jsonb,
+  updated_at timestamptz not null default clock_timestamp(),
+  primary key (owner, id)
+);
+create index if not exists games_changes on public.games (owner, updated_at, id);
 create table if not exists public.matches (
   id uuid primary key default gen_random_uuid(),
   code text not null unique,
@@ -36,10 +50,11 @@ create table if not exists public.visits (
 );
 
 alter table public.profiles enable row level security;
+alter table public.games enable row level security;
 alter table public.matches enable row level security;
 alter table public.match_players enable row level security;
 alter table public.visits enable row level security;
-revoke all on public.profiles, public.matches, public.match_players, public.visits from anon, authenticated;
+revoke all on public.profiles, public.games, public.matches, public.match_players, public.visits from anon, authenticated;
 
 -- Intern: Spielstand als JSON, so wie ihn die App erwartet.
 create or replace function public.match_json(p_match uuid) returns jsonb
@@ -61,19 +76,54 @@ begin
   end if;
 end $$;
 
-create or replace function public.set_profile(p_name text) returns void
+drop function if exists public.set_profile(text);
+create or replace function public.set_profile(p_name text, p_avatar text, p_motto text, p_darts text, p_double text) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
   if auth.uid() is null then raise exception 'Nicht angemeldet.'; end if;
-  insert into public.profiles (id, name) values (auth.uid(), left(trim(p_name), 24))
-  on conflict (id) do update set name = excluded.name;
+  insert into public.profiles (id, name, avatar, motto, darts, double)
+  values (auth.uid(), left(trim(p_name), 24), p_avatar, left(coalesce(p_motto, ''), 60), left(coalesce(p_darts, ''), 40), left(coalesce(p_double, ''), 4))
+  on conflict (id) do update set name = excluded.name, avatar = excluded.avatar, motto = excluded.motto, darts = excluded.darts, double = excluded.double;
+end $$;
+
+create or replace function public.get_profiles(p_ids uuid[]) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'avatar', avatar, 'motto', motto, 'darts', darts, 'double', double)), '[]')
+  from public.profiles where id = any(p_ids[1:100])
+$$;
+
+-- p_games: [{id, data}], data = null löscht das Spiel.
+create or replace function public.save_games(p_games jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Nicht angemeldet.'; end if;
+  if jsonb_typeof(p_games) <> 'array' or jsonb_array_length(p_games) > 100 then raise exception 'Ungültige Spiele.'; end if;
+  if exists (select 1 from jsonb_array_elements(p_games) g where pg_column_size(g) > 200000) then raise exception 'Das Spiel ist zu groß.'; end if;
+  insert into public.games (owner, id, data, updated_at)
+    select distinct on (g->>'id') auth.uid(), (g->>'id')::uuid, nullif(g->'data', 'null'::jsonb), clock_timestamp() from jsonb_array_elements(p_games) g
+  on conflict (owner, id) do update set data = excluded.data, updated_at = excluded.updated_at;
+  if (select count(*) from public.games where owner = auth.uid()) > 10000 then raise exception 'Es sind zu viele Spiele gespeichert.'; end if;
+end $$;
+
+create or replace function public.list_games(p_since timestamptz) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  with x as (select * from public.games where owner = auth.uid() and (p_since is null or updated_at > p_since) order by updated_at, id limit 300)
+  select jsonb_build_object('games', coalesce(jsonb_agg(jsonb_build_object('id', id, 'data', data, 'deleted', data is null) order by updated_at), '[]'),
+    'at', max(updated_at), 'more', count(*) = 300) from x
+$$;
+
+create or replace function public.delete_account() returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Nicht angemeldet.'; end if;
+  delete from auth.users where id = auth.uid();
 end $$;
 
 create or replace function public.create_match(p_start int, p_double_out boolean, p_legs int) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v_id uuid; v_code text;
 begin
-  if not exists (select 1 from public.profiles where id = auth.uid()) then raise exception 'Bitte zuerst einen Namen eintragen.'; end if;
+  if not exists (select 1 from public.profiles where id = auth.uid()) then raise exception 'Bitte zuerst das Profil speichern.'; end if;
   loop
     -- Ohne leicht verwechselbare Zeichen (0/O, 1/I).
     select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 1 + floor(random() * 32)::int, 1), '')
@@ -93,7 +143,7 @@ create or replace function public.join_match(p_code text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare m public.matches; n int;
 begin
-  if not exists (select 1 from public.profiles where id = auth.uid()) then raise exception 'Bitte zuerst einen Namen eintragen.'; end if;
+  if not exists (select 1 from public.profiles where id = auth.uid()) then raise exception 'Bitte zuerst das Profil speichern.'; end if;
   select * into m from public.matches where code = upper(trim(p_code)) for update;
   if not found then raise exception 'Kein Spiel mit diesem Code gefunden.'; end if;
   if exists (select 1 from public.match_players where match_id = m.id and player = auth.uid()) then
@@ -192,9 +242,11 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 revoke execute on function public.match_json(uuid), public.require_member(uuid) from public, anon, authenticated;
-revoke execute on function public.set_profile(text), public.create_match(int, boolean, int), public.join_match(text),
+revoke execute on function public.set_profile(text, text, text, text, text), public.get_profiles(uuid[]), public.save_games(jsonb),
+  public.list_games(timestamptz), public.delete_account(), public.create_match(int, boolean, int), public.join_match(text),
   public.start_match(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
   public.undo_visit(uuid, int), public.leave_match(uuid), public.leaderboard() from public, anon;
-grant execute on function public.set_profile(text), public.create_match(int, boolean, int), public.join_match(text),
+grant execute on function public.set_profile(text, text, text, text, text), public.get_profiles(uuid[]), public.save_games(jsonb),
+  public.list_games(timestamptz), public.delete_account(), public.create_match(int, boolean, int), public.join_match(text),
   public.start_match(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
   public.undo_visit(uuid, int), public.leave_match(uuid), public.leaderboard() to authenticated;
