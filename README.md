@@ -6,9 +6,8 @@ Supabase-Projekt.
 
 ## Installieren
 
-1. Den Link in **Safari** öffnen.
-2. Teilen > **Zum Home-Bildschirm**.
-3. Dartblick über das neue Icon starten und die Kamera erlauben.
+Link öffnen und den Schritten auf der Seite folgen: auf dem iPhone in **Safari**, auf Android in **Chrome**.
+In der App gibt es unter „Freunde einladen“ einen QR-Code und den Link zum Verschicken.
 
 Neue Versionen kommen beim nächsten Start von selbst.
 

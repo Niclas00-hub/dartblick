@@ -9,6 +9,7 @@ import { online, onlineReady } from './online.js';
 import { speak, unlock, speakVia } from './speech.js';
 import { avatarHTML } from './face.js';
 import { screens } from './profile.js';
+import { canInstall, guideHTML, invite, copy } from './install.js';
 import { avatarOf, fetchPeople, safeImage, signedIn, sync } from './account.js';
 import { summary, share } from './log.js';
 import { settings, saveSettings, me, myIDs, guest, records } from './store.js';
@@ -39,20 +40,17 @@ const { profile, accountScreen, person } = screens({ $, head, ask, dialog, home:
 
 // ---------------------------------------------------------------- Start
 
-const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-const isIOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
 // Android bietet die Installation von sich aus an, der Knopf löst sie aus.
 let installer = null;
 const install = () => installer?.prompt();
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if ($('#install')) $('#install').hidden = false; });
-addEventListener('appinstalled', () => { installer = null; if ($('#install')) $('#install').hidden = true; });
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; if ($('.intro')) welcome(); else if ($('#install')) $('#install').hidden = false; });
+addEventListener('appinstalled', () => { installer = null; if ($('#install')) $('#install').hidden = true; if ($('.intro')) ask('Dartblick ist installiert', 'Öffne es ab jetzt über das neue Symbol bei deinen Apps.'); });
+function welcome() { show(guideHTML(Boolean(installer)), { install, skip: home, copy: (_, b) => copy(b) }); }
 
 function home() {
   show(`
     <h1>Dartblick</h1>
-    ${isIOS && !standalone ? '<p class="warn">Zuerst installieren: In Safari auf Teilen tippen, dann „Zum Home-Bildschirm“. Name und Statistik aus Safari werden nicht übernommen.</p>' : ''}
-    <button data-do="install" id="install" ${installer ? '' : 'hidden'}>App installieren</button>
+    ${canInstall ? '<button data-do="welcome">App installieren</button>' : `<button data-do="install" id="install" ${installer ? '' : 'hidden'}>App installieren</button>`}
     <button data-do="profile" class="me">${avatarHTML(settings.profile.avatar, me().name)}<span class="grow"><b>${esc(settings.name.trim() || 'Dein Profil')}</b><small>${settings.name.trim() ? esc(settings.profile.motto || 'Profil bearbeiten') : 'Name und Bild eintragen'}</small></span></button>
     <div class="stack menu">
       <button class="go" data-do="local">An einer Scheibe spielen</button>
@@ -60,13 +58,14 @@ function home() {
       <button data-do="stats">Statistik und Bestenliste</button>
       <button data-do="pair">Zweites Gerät: Code zeigen</button>
       <button data-do="scanner">Zweites Gerät: Code scannen</button>
+      <button data-do="invite">Freunde einladen</button>
     </div>
     <div class="group">
       <label>Kamera erkennt die Darts<input type="checkbox" data-set="useCamera" ${settings.useCamera ? 'checked' : ''}></label>
       <label>Punkte ansagen<input type="checkbox" data-set="announce" ${settings.announce ? 'checked' : ''}></label>
     </div>
     <div id="data" class="stack" hidden><button data-do="share"></button><p class="small">Enthält Bilder deiner Scheibe vor und nach den letzten Würfen. Damit lässt sich die Erkennung verbessern. Ohne Teilen bleibt alles auf dem Handy.</p></div>`, {
-    profile, local, online: onlineScreen, stats: () => stats(), pair, scanner, install,
+    profile, local, online: onlineScreen, stats: () => stats(), pair, scanner, install, welcome, invite: () => invite(dialog),
     share: () => share().catch(e => { if (e.name !== 'AbortError') ask('Teilen hat nicht geklappt', e.message); }),
   });
   const at = screen;
@@ -395,7 +394,7 @@ navigator.storage?.persist?.().catch(() => {});
 const shown = linkID(location.hash) ?? settings.displayID;
 if (shown) display(shown);
 else {
-  home();
+  if (canInstall) welcome(); else home();
   if (settings.linkID) startHost();
 }
 if (!shown) sync().catch(() => {});

@@ -136,3 +136,8 @@ dialog form, .keys { display: grid; gap: 12px; }
 select { min-height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
 .player b { display: flex; align-items: center; justify-content: inherit; gap: 8px; } .n2 .player b { justify-content: center; } .player b u { text-decoration: none; overflow: hidden; text-overflow: ellipsis; } .player b .avatar { width: 30px; height: 30px; font-size: 18px; }
 @media (min-width: 740px) and (min-height: 600px) and (orientation: landscape) { .game .player b { justify-content: center; } .game .player b .avatar { width: 52px; height: 52px; } }
+
+.intro { display: flex; align-items: center; gap: 16px; } .intro img { border-radius: 20px; flex: none; }
+.steps { list-style: none; padding: 0; display: grid; gap: 10px; } .steps li { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-radius: 14px; background: var(--panel); }
+.sign { flex: none; width: 34px; height: 34px; color: var(--amber); border-radius: 8px; } .small .sign { width: 20px; height: 20px; vertical-align: -5px; } .steps b { font-weight: 650; }
+.big { min-height: 76px; font-size: 21px; } .link-text { font: 16px/1.4 system-ui, sans-serif; letter-spacing: 0; overflow-wrap: anywhere; }
