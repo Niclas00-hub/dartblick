@@ -110,7 +110,7 @@ export function setupCamera(root, camera) {
         $('#text').textContent = cal ? 'Liegen die Linien auf den Drähten und die 20 oben richtig? Dann zieh alle Darts und leg los.'
           : 'Stell das iPhone seitlich versetzt auf, etwa 45° zur Scheibe und auf Höhe des Bulls. Die Scheibe soll das Bild möglichst füllen.';
         $('#ok').disabled = $('#turn').disabled = !cal;
-        warn(cal ? hintFor(cal) : misses > 12 ? 'Ich finde keine Scheibe mit roten und grünen Ringen. Geh näher ran, mach mehr Licht oder miss von Hand ein.' : '');
+        warn(cal ? hintFor(cal) : misses > 12 ? 'Ich finde keine Scheibe mit rot-grünen oder rot-blauen Ringen. Geh näher ran, mach mehr Licht oder miss von Hand ein.' : '');
         overlay();
         await new Promise(r => setTimeout(r, 250));
       }

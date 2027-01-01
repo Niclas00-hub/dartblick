@@ -141,3 +141,5 @@ select { min-height: 44px; padding: 0 10px; border: 1px solid var(--line); borde
 .steps { list-style: none; padding: 0; display: grid; gap: 10px; } .steps li { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-radius: 14px; background: var(--panel); }
 .sign { flex: none; width: 34px; height: 34px; color: var(--amber); border-radius: 8px; } .small .sign { width: 20px; height: 20px; vertical-align: -5px; } .steps b { font-weight: 650; }
 .big { min-height: 76px; font-size: 21px; } .link-text { font: 16px/1.4 system-ui, sans-serif; letter-spacing: 0; overflow-wrap: anywhere; }
+
+.yes { color: #5fd693; } .no { color: var(--dim); font-weight: 500; }

@@ -19,6 +19,8 @@ export function snapshot(m, camera) {
         average: s.average, first9: s.first9, quote: s.tries ? s.legs / s.tries : null,
         visits: g.visits.filter(v => v.playerID === pl.id && v.leg === g.leg).slice(-6).reverse().map(v => v.scored) };
     }),
+    gate: m.gate ? g.players.map(p => ({ id: p.id, name: p.name, ready: m.meta.ready.includes(p.id), me: p.id === m.myID })) : null,
+    nextReady: m.meta.next ? m.meta.nextReady : null,
     message: m.message, finished: g.finished, aborted: m.aborted, sending: m.sending, myTurn: m.myTurn,
     winner: g.finished ? g.players[g.winner].name : null, waitFor: g.currentPlayer.name,
     last: last ? { darts: last.darts, scored: last.scored } : null,
@@ -38,9 +40,17 @@ export function playHTML(s, remote, image = () => null) {
   const face = faceSVG(shown.map(markOf), shown.length ? `Darts auf der Scheibe: ${shown.map(e => e.hit ? label(e.hit) : 'unbekannt').join(', ')}` : 'Leere Scheibe');
   const page = (call, rest) => `${players}<div class="faces">${face}</div><div class="stack end">${note}${call}${rest}</div>`;
 
-  if (s.finished || s.aborted) return page(`<div class="call">${s.finished ? esc(s.winner) + ' gewinnt!' : 'Das Spiel wurde beendet.'}</div>`, `
+  if (s.gate) {
+    const open = s.gate.some(p => p.me && !p.ready);
+    return page(`<div class="call">${open ? 'Bist du bereit?' : 'Warte auf die anderen …'}</div>`, `
+      <div class="group">${s.gate.map(p => `<div><span class="who2">${avatarHTML(image(p.id), p.name)}${esc(p.name)}</span><b class="${p.ready ? 'yes' : 'no'}">${p.ready ? 'Bereit' : 'Noch nicht'}</b></div>`).join('')}</div>
+      ${open ? `<button class="go big" data-do="ready" ${s.sending ? 'disabled' : ''}>Bereit</button>` : ''}`);
+  }
+  const ask = s.nextReady?.length ? `<p class="center">${esc(s.nextReady.join(', '))} ${s.nextReady.length > 1 ? 'wollen' : 'will'} noch einmal spielen.</p>` : '';
+  if (s.finished || s.aborted) return page(`<div class="call">${s.finished ? esc(s.winner) + ' gewinnt!' : 'Das Spiel wurde beendet.'}</div>${s.finished ? ask : ''}`, `
+    ${s.finished ? `<button class="go" data-do="again" ${s.sending ? 'disabled' : ''}>${ask ? 'Bereit, noch einmal' : 'Noch einmal spielen'}</button>` : ''}
     ${s.finished && s.canUndo ? '<button data-do="undo">Letzte Aufnahme korrigieren</button>' : ''}
-    ${remote ? '' : `<button class="go" data-do="close" ${s.sending ? 'disabled' : ''}>Fertig</button>`}`);
+    ${remote ? '' : `<button class="${s.finished ? '' : 'go'}" data-do="close" ${s.sending ? 'disabled' : ''}>Fertig</button>`}`);
 
   if (!mine) return page(`<div class="call">${esc(s.waitFor)} wirft …</div>`, `
     ${s.last ? `<p class="center">Zuletzt ${s.last.darts.map(label).join('  ')} = ${s.last.scored}</p>` : ''}
@@ -60,7 +70,7 @@ export function playHTML(s, remote, image = () => null) {
 export function playActions(state, send, dialog, bind) {
   const go = (what, more) => send({ visit: state().visit, do: what, ...more });
   return {
-    next: () => go('next'), undo: () => go('undo'),
+    ready: () => go('ready'), again: () => go('again'), next: () => go('next'), undo: () => go('undo'),
     alt: a => { const [i, n, m] = a.split(',').map(Number); go('set', { i, hit: hit(n, m) }); },
     dart: i => keypad(dialog, bind, state().entries[+i], (() => { const { visit } = state(); return (what, more) => send({ visit, do: what, i: +i, ...more }); })()),
   };
@@ -94,6 +104,8 @@ export function perform(match, c) {
   const ok = h && (same(h, MISS) || (h.number === 25 && [1, 2].includes(h.multiplier)) || (Number.isInteger(h.number) && h.number >= 1 && h.number <= 20 && [1, 2, 3].includes(h.multiplier)));
   if (c.do === 'next') match.next();
   else if (c.do === 'undo') match.undo();
+  else if (c.do === 'ready') match.ready();
+  else if (c.do === 'again') match.again();
   else if (c.do === 'add' && ok) match.add(h);
   else if (c.do === 'set' && ok && index) match.set(c.i, h);
   else if (c.do === 'remove' && index && match.live.entries[c.i]) match.remove(c.i);

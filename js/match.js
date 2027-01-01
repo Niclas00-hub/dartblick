@@ -10,12 +10,16 @@ const wait = s => new Promise(r => setTimeout(r, s * 1000));
 
 const sayVisit = v => say(v.result === 'bust' ? 'Überworfen' : v.result === 'checkout' ? `${v.scored}. Leg gewonnen!` : `${v.scored}`);
 
+// Was neben dem Spielstand online dazugehört: Wer ist bereit, will jemand eine Revanche?
+const metaOf = m => ({ ready: m ? m.players.filter(p => p.ready).map(p => p.id) : [], next: m?.next ?? null, nextReady: m?.nextReady ?? [] });
+
 // Ein laufendes Spiel, lokal oder online. onChange zeichnet die Ansicht neu.
 export class Match {
   constructor({ players, rules, remote, myID }, onChange) {
     this.id = remote?.id ?? crypto.randomUUID();
     this.game = remote ? gameOf(remote) : new X01(players, rules);
     this.myID = myID ?? null; // gesetzt = online
+    this.meta = metaOf(remote);
     this.live = new LiveVisit();
     this.started = Date.now();
     this.onChange = onChange;
@@ -23,13 +27,15 @@ export class Match {
     this.announced = null; this.revision = 0; this.open = true;
     if (this.myID) this.sync();
   }
-  get myTurn() { return !this.game.finished && !this.aborted && (!this.myID || this.game.currentPlayer.id === this.myID); }
+  // Online geht es erst los, wenn alle auf „Bereit“ getippt haben.
+  get gate() { return Boolean(this.myID) && !this.aborted && !this.game.visits.length && this.game.players.some(p => !this.meta.ready.includes(p.id)); }
+  get myTurn() { return !this.gate && !this.game.finished && !this.aborted && (!this.myID || this.game.currentPlayer.id === this.myID); }
   get preview() { return this.game.evaluate(this.live.hits); }
   get canAdd() { return this.myTurn && !this.sending && this.live.canAdd(this.game); }
   get canCommit() { return this.myTurn && !this.sending && this.live.entries.length > 0 && !this.live.unknown; }
   get canUndo() {
     const last = this.game.visits.at(-1);
-    return Boolean(last) && !this.sending && !this.aborted && (!this.myID || last.playerID === this.myID);
+    return Boolean(last) && !this.sending && !this.aborted && !this.meta.next && (!this.myID || last.playerID === this.myID);
   }
   get checkout() {
     const p = this.preview;
@@ -75,6 +81,32 @@ export class Match {
     this.camera?.views().then(d => { if (d?.views) record(crypto.randomUUID(), d.views, { kind: 'next', found: null, tip: null, pose: d.pose }); });
     this.commit(this.live.finish());
     this.onChange();
+  }
+
+  async ready() { if (this.gate && !this.meta.ready.includes(this.myID)) await this.call(() => online.ready(this.id)); }
+  // Noch ein Spiel mit denselben Spielern und Regeln, der Nächste beginnt.
+  async again() {
+    if (!this.game.finished || this.sending) return;
+    if (this.myID) { await this.call(() => online.rematch(this.id)); return; }
+    const [first, ...rest] = this.game.players;
+    this.id = crypto.randomUUID(); this.game = new X01([...rest, first], this.game.rules);
+    this.fresh();
+    this.starts(); this.onChange();
+  }
+  fresh() { this.live = new LiveVisit(); this.started = Date.now(); this.announced = null; this.message = null; }
+  starts() { if (this.game.players.length > 1) say(`${this.game.currentPlayer.name} beginnt`); }
+  async call(f) {
+    if (this.sending) return;
+    this.sending = true; this.message = null; this.revision++; this.onChange();
+    try { const m = await f(); if (this.open) this.take(m); } catch (e) { this.message = e.message; }
+    this.sending = false;
+    if (this.open) this.onChange();
+  }
+  take(m) {
+    const gate = this.gate, other = m.id !== this.id;
+    if (other) { this.id = m.id; this.game = gameOf(m); this.fresh(); }
+    this.meta = metaOf(m); this.aborted = m.status === 'aborted';
+    if ((gate || other) && !this.gate && !this.aborted && !this.game.visits.length) this.starts();
   }
 
   async undo() {
@@ -129,9 +161,9 @@ export class Match {
         const m = await online.get(this.id);
         if (before !== this.revision || this.sending || !this.open) continue;
         const fresh = gameOf(m), old = this.game, aborted = m.status === 'aborted';
-        const changed = JSON.stringify(fresh) !== JSON.stringify(old);
-        if (!changed && aborted === this.aborted && !this.message) continue;
-        this.aborted = aborted; this.message = null;
+        const changed = JSON.stringify(fresh) !== JSON.stringify(old), news = JSON.stringify(metaOf(m)) !== JSON.stringify(this.meta);
+        if (!changed && !news && aborted === this.aborted && !this.message) continue;
+        this.take(m); this.message = null;
         if (changed) {
           const last = fresh.visits.at(-1);
           if (fresh.visits.length > old.visits.length && last.playerID !== this.myID) sayVisit(last);
@@ -146,7 +178,7 @@ export class Match {
   close() {
     this.open = false;
     window.speechSynthesis?.cancel();
-    if (this.myID && !this.game.finished && !this.aborted) online.leave(this.id).catch(() => {});
+    if (this.myID && !this.aborted) online.leave(this.id).catch(() => {});
   }
   saveIfFinished() {
     if (this.game.finished) upsertRecord({ id: this.id, date: this.started, online: Boolean(this.myID), game: this.game });

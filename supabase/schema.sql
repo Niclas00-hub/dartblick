@@ -49,6 +49,12 @@ create table if not exists public.visits (
   primary key (match_id, seq)
 );
 
+-- Bereit-Meldung vor dem ersten Wurf, Revanche als eigenes Spiel
+alter table public.match_players
+  add column if not exists ready boolean not null default false,
+  add column if not exists gone boolean not null default false;
+alter table public.matches add column if not exists next uuid references public.matches(id) on delete set null;
+
 alter table public.profiles enable row level security;
 alter table public.games enable row level security;
 alter table public.matches enable row level security;
@@ -62,8 +68,11 @@ language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
     'id', m.id, 'code', m.code, 'hostID', m.host, 'status', m.status,
     'startScore', m.start_score, 'doubleOut', m.double_out, 'legsToWin', m.legs,
-    'players', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by mp.position)
+    'players', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'ready', mp.ready) order by mp.position)
        from public.match_players mp join public.profiles p on p.id = mp.player where mp.match_id = m.id), '[]'),
+    'next', m.next,
+    'nextReady', coalesce((select jsonb_agg(p.name order by mp.position)
+       from public.match_players mp join public.profiles p on p.id = mp.player where mp.match_id = m.next and mp.ready), '[]'),
     'visits', coalesce((select jsonb_agg(v.darts order by v.seq) from public.visits v where v.match_id = m.id), '[]'))
   from public.matches m where m.id = p_match
 $$;
@@ -166,6 +175,36 @@ begin
   return public.match_json(p_match);
 end $$;
 
+create or replace function public.ready_match(p_match uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.require_member(p_match);
+  update public.match_players set ready = true where match_id = p_match and player = auth.uid();
+  return public.match_json(p_match);
+end $$;
+
+-- Revanche: dieselben Spieler und Regeln, der Nächste beginnt. Wer sie anstößt oder annimmt, ist damit bereit.
+create or replace function public.rematch(p_match uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare m public.matches; v_next uuid; n int;
+begin
+  perform public.require_member(p_match);
+  select * into m from public.matches where id = p_match for update;
+  if m.status <> 'finished' then raise exception 'Das Spiel ist noch nicht beendet.'; end if;
+  v_next := m.next;
+  if v_next is null then
+    if exists (select 1 from public.match_players where match_id = p_match and gone) then raise exception 'Ein Mitspieler hat das Spiel schon verlassen.'; end if;
+    v_next := (public.create_match(m.start_score, m.double_out, m.legs)->>'id')::uuid;
+    delete from public.match_players where match_id = v_next;
+    select count(*) into n from public.match_players where match_id = p_match;
+    insert into public.match_players (match_id, player, position)
+      select v_next, player, (row_number() over (order by position) + n - 2) % n from public.match_players where match_id = p_match;
+    update public.matches set status = 'playing' where id = v_next;
+    update public.matches set next = v_next where id = p_match;
+  end if;
+  return public.ready_match(v_next);
+end $$;
+
 create or replace function public.get_match(p_match uuid) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -184,6 +223,7 @@ begin
     return public.match_json(p_match);
   end if;
   if m.status <> 'playing' then raise exception 'Das Spiel läuft nicht.'; end if;
+  if p_seq = 0 and exists (select 1 from public.match_players where match_id = p_match and not ready) then raise exception 'Es sind noch nicht alle bereit.'; end if;
   select count(*) into n from public.visits where match_id = p_match;
   if n <> p_seq then raise exception 'Der Spielstand hat sich inzwischen geändert.'; end if;
   if jsonb_typeof(p_darts) <> 'array' then raise exception 'Ungültige Aufnahme.'; end if;
@@ -205,6 +245,7 @@ create or replace function public.undo_visit(p_match uuid, p_seq int) returns js
 language plpgsql security definer set search_path = '' as $$
 begin
   perform 1 from public.matches where id = p_match for update;
+  if exists (select 1 from public.matches where id = p_match and next is not null) then raise exception 'Das nächste Spiel ist schon angelegt.'; end if;
   delete from public.visits v where v.match_id = p_match and v.seq = p_seq and v.player = auth.uid()
     and not exists (select 1 from public.visits w where w.match_id = p_match and w.seq > p_seq);
   if not found then raise exception 'Rückgängig geht nur, bis der Nächste geworfen hat.'; end if;
@@ -222,6 +263,10 @@ begin
     delete from public.match_players where match_id = p_match and player = auth.uid();
   elsif m.status in ('waiting', 'playing') then
     update public.matches set status = 'aborted' where id = p_match;
+  elsif m.status = 'finished' then
+    update public.match_players set gone = true where match_id = p_match and player = auth.uid();
+    update public.matches set status = 'aborted' where id = m.next and status = 'playing'
+      and not exists (select 1 from public.match_players where match_id = m.next and player = auth.uid() and ready);
   end if;
 end $$;
 
@@ -244,9 +289,9 @@ $$;
 revoke execute on function public.match_json(uuid), public.require_member(uuid) from public, anon, authenticated;
 revoke execute on function public.set_profile(text, text, text, text, text), public.get_profiles(uuid[]), public.save_games(jsonb),
   public.list_games(timestamptz), public.delete_account(), public.create_match(int, boolean, int), public.join_match(text),
-  public.start_match(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
+  public.start_match(uuid), public.ready_match(uuid), public.rematch(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
   public.undo_visit(uuid, int), public.leave_match(uuid), public.leaderboard() from public, anon;
 grant execute on function public.set_profile(text, text, text, text, text), public.get_profiles(uuid[]), public.save_games(jsonb),
   public.list_games(timestamptz), public.delete_account(), public.create_match(int, boolean, int), public.join_match(text),
-  public.start_match(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
+  public.start_match(uuid), public.ready_match(uuid), public.rematch(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
   public.undo_visit(uuid, int), public.leave_match(uuid), public.leaderboard() to authenticated;

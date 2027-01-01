@@ -14,6 +14,8 @@ function ideal(x, y) {
   if ((r >= R.tripleIn && r <= R.tripleOut) || r >= R.doubleIn) return [dark ? 1 : -1, 0.4];
   return [0, dark ? 0 : 1];
 }
+// Statt Grün darf es auch Blau sein. Dort ist nicht festgelegt, welche Farbe auf der 20 liegt.
+const SURE = 0.8;
 const SIZE = 400, HALF = SIZE / 2; // 1 Punkt = 1 mm
 let raster = null;
 function patterns() {
@@ -53,7 +55,7 @@ for (let i = 0; i < 20; i++) {
 }
 for (let a = 0; a < 360; a += 45) PROBES.push({ ...point(a, 11), hue: -1, lum: null });
 
-function rate(img, H) {
+function rate(img, H, either) {
   let n = 0, hh = 0, hs = 0, vv = 0, m = 0, lm = 0, ll = 0, ls = 0;
   const lums = [];
   for (const p of PROBES) {
@@ -63,11 +65,11 @@ function rate(img, H) {
     n++; hs += p.hue * v; vv += v * v; hh += p.hue * p.hue;
     if (p.lum !== null) { const l = img.lum[k]; lums.push(l, p.lum); lm += l; m++; }
   }
-  if (n < PROBES.length * 0.55 || !m) return { score: 0, hue: 0, lum: 0 };
+  if (n < PROBES.length * 0.55 || !m) return { score: 0, hue: 0, lum: 0, sign: 1 };
   lm /= m;
   for (let i = 0; i < lums.length; i += 2) { ls += (lums[i] - lm) * lums[i + 1]; ll += (lums[i] - lm) ** 2; }
-  const hue = hs / Math.sqrt(hh * vv + 1e-9), lum = ls / Math.sqrt(ll * m + 1e-9);
-  return { score: (hue + lum) * (0.7 + 0.3 * n / PROBES.length), hue, lum };
+  const side = hs / Math.sqrt(hh * vv + 1e-9), hue = either ? Math.abs(side) : side, lum = ls / Math.sqrt(ll * m + 1e-9);
+  return { score: (hue + lum) * (0.7 + 0.3 * n / PROBES.length), hue, lum, sign: either && side < 0 ? -1 : 1 };
 }
 
 // Ellipse durch Punkte als {x, y, A}: A (2x2) bildet die Ellipse auf den Einheitskreis ab.
@@ -172,44 +174,61 @@ function upright(H) {
 
 // Justiert eine bekannte Lage am Farbmuster nach. image: {rgba, w, h}. null, wenn es nicht klar passt.
 export function refineBoard({ rgba, w, h }, H) {
-  for (const cast of [1, castOf(rgba)]) {
-    const { hues, lums } = channels(rgba, w, h, cast), c = apply(H, 0, 0);
+  const cast = castOf(rgba);
+  let best = null;
+  for (const [blue, k] of [[false, [1, 1]], [false, cast], [true, [1, 1]], [true, cast]]) {
+    const { hues, lums } = channels(rgba, w, h, k, blue), c = apply(H, 0, 0);
     // Stufe mit etwa 1 mm pro Bildpunkt
     let n = 0;
     while (n < 3 && Math.hypot(apply(H, 0, 170).y - c.y, apply(H, 0, 170).x - c.x) / 2 ** (n + 1) > 150) n++;
     let G = levelH(H, n);
+    const at = G => rate({ hue: hues[n].data, lum: lums[n].data, w: hues[n].w, h: hues[n].h }, G, blue);
+    if (blue && at(G).sign < 0) flip(hues);
     for (const q of [0, 1, 2]) { const [hp, lp] = patterns()[q]; G = align([{ pattern: hp, image: hues[n] }, { pattern: lp, image: lums[n] }], G, 10).H; }
-    const r = rate({ hue: hues[n].data, lum: lums[n].data, w: hues[n].w, h: hues[n].h }, G);
+    const r = at(G);
     G = unlevelH(G, n).map((v, _, a) => v / a[8]);
     const shift = Math.max(...CAL_POINTS.map(p => { const a = apply(G, p.x, p.y), b = apply(H, p.x, p.y); return Math.hypot(a.x - b.x, a.y - b.y); }));
     const size = Math.max(...CAL_POINTS.map(p => { const a = apply(H, p.x, p.y); return Math.hypot(a.x - c.x, a.y - c.y); }));
-    if (r.hue > 0.7 && r.lum > 0.7 && shift < size * 0.12) return G;
+    if (r.hue > 0.7 && r.lum > 0.7 && shift < size * 0.12 && (!best || r.score > best.score)) best = { score: r.score, hue: r.hue, G };
+    if (best?.hue > SURE) break;
   }
-  return null;
+  return best && best.G;
 }
 
 // rgba: Pixel, w, h. Gibt {points, quality} mit den vier Einmesspunkten zurück oder null.
 export function findBoard(rgba, w, h) {
-  return search(rgba, w, h, 1) ?? search(rgba, w, h, castOf(rgba));
+  const cast = castOf(rgba), plain = [1, 1];
+  let best = null;
+  for (const [k, blue] of [[plain, false], [cast, false], [plain, true], [cast, true]]) {
+    // Ein schwacher Treffer mit Rot-Grün kann auch eine rot-blaue Scheibe sein. Dann entscheidet der Vergleich.
+    if (best && !blue) continue;
+    const found = search(rgba, w, h, k, blue);
+    if (found && (!best || found.quality > best.quality)) best = found;
+    if (best?.hue > SURE) break;
+  }
+  return best;
 }
-// Farbstich: Verhältnis Grün zu Rot auf den hellen Flächen (bei neutralem Licht knapp unter 1)
+// Farbstich: Verhältnis von Rot zu Grün und Rot zu Blau auf den hellen Flächen
 function castOf(rgba) {
   const px = [];
-  for (let j = 0; j < rgba.length; j += 4 * 37) px.push([rgba[j] + rgba[j + 1], (rgba[j] + 5) / (rgba[j + 1] + 5)]);
-  const bright = px.sort((a, b) => b[0] - a[0]).slice(0, px.length * 0.12 | 0).map(p => p[1]).sort((a, b) => a - b);
-  return bright[bright.length >> 1] ?? 1;
+  for (let j = 0; j < rgba.length; j += 4 * 37) px.push([rgba[j] + rgba[j + 1], (rgba[j] + 5) / (rgba[j + 1] + 5), (rgba[j] + 5) / (rgba[j + 2] + 5)]);
+  const bright = px.sort((a, b) => b[0] - a[0]).slice(0, px.length * 0.12 | 0);
+  const middle = k => bright.map(p => p[k]).sort((a, b) => a - b)[bright.length >> 1] ?? 1;
+  return [middle(1), Math.min(2, Math.max(1, middle(2)))];
 }
-function channels(rgba, w, h, cast) {
+const flip = levels => { for (const l of levels) for (let i = 0; i < l.data.length; i++) l.data[i] = -l.data[i]; };
+function channels(rgba, w, h, [kg, kb], blue) {
   const hue = new Float32Array(w * h), lum = new Float32Array(w * h);
   for (let i = 0, j = 0; i < hue.length; i++, j += 4) {
-    const r = rgba[j], g = rgba[j + 1] * cast, b = rgba[j + 2];
-    hue[i] = (r - g) / (r + g + b + 30);
+    const r = rgba[j], g = rgba[j + 1] * kg, b = rgba[j + 2] * (blue ? kb : 1);
+    // Rot hebt sich von Grün und Blau ab, Blau von beiden anderen. Creme, Schwarz und Grau bleiben bei null.
+    hue[i] = (blue ? Math.max(0, r - Math.max(g, b)) - 1.3 * Math.max(0, b - Math.max(r, g)) : r - g) / (r + g + b + 30);
     lum[i] = 0.3 * r + 0.59 * g + 0.11 * b;
   }
   return { hues: pyramid({ data: hue, w, h }, 4), lums: pyramid({ data: lum, w, h }, 4) };
 }
-function search(rgba, w, h, cast) {
-  const { hues, lums } = channels(rgba, w, h, cast);
+function search(rgba, w, h, cast, blue = false) {
+  const { hues, lums } = channels(rgba, w, h, cast, blue);
   // Grobe Suche bei höchstens 500 Punkten Kantenlänge
   let n = 0;
   while (n < 3 && Math.max(hues[n].w, hues[n].h) > 520) n++;
@@ -220,22 +239,23 @@ function search(rgba, w, h, cast) {
       let best = { score: 0 };
       const step = 0.07 * radius / 166;
       for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) for (let rot = 0; rot < 36; rot += 4) {
-        const H = pose(el, radius, a * step, b * step, rot), r = rate(small, H);
+        const H = pose(el, radius, a * step, b * step, rot), r = rate(small, H, blue);
         if (r.score > best.score) best = { ...r, H };
       }
       if (best.score > 0.7) list.push(best);
     }
   }
   list.sort((a, b) => b.score - a.score);
-  let best = null;
+  let best = null, sign = 1;
   for (const c of list.slice(0, 4)) {
     let H = c.H, fit = 0;
+    if (c.sign !== sign) { flip(hues); sign = c.sign; }
     for (const [level, q, it] of [[n, 0, 15], [n, 1, 10], [n ? n - 1 : 0, 2, 10]]) {
       const [hp, lp] = patterns()[q];
       const r = align([{ pattern: hp, image: hues[level] }, { pattern: lp, image: lums[level] }], levelH(unlevelH(H, n), level), it);
       H = levelH(unlevelH(r.H, level), n); fit = r.fit;
     }
-    const r = rate(small, H);
+    const r = rate(small, H, blue);
     if (!best || r.score > best.score) best = { ...r, fit, H };
     if (r.score > 1.6) break;
   }

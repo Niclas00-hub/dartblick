@@ -3,7 +3,7 @@ import { X01 } from './x01.js';
 import { load, save } from './store.js';
 
 export const onlineReady = Boolean(SUPABASE_URL && SUPABASE_KEY);
-export const gameOf = m => new X01(m.players, { startScore: m.startScore, doubleOut: m.doubleOut, legsToWin: m.legsToWin }, m.visits);
+export const gameOf = m => new X01(m.players.map(({ id, name }) => ({ id, name })), { startScore: m.startScore, doubleOut: m.doubleOut, legsToWin: m.legsToWin }, m.visits);
 
 export class OnlineError extends Error {
   constructor(message, retry = false, status = 0) { super(message); this.retry = retry; this.status = status; }
@@ -82,6 +82,8 @@ export const online = {
   create: r => rpc('create_match', { p_start: r.startScore, p_double_out: r.doubleOut, p_legs: r.legsToWin }),
   join: code => rpc('join_match', { p_code: code }),
   start: id => rpc('start_match', { p_match: id }),
+  ready: id => rpc('ready_match', { p_match: id }),
+  rematch: id => rpc('rematch', { p_match: id }),
   get: id => rpc('get_match', { p_match: id }),
   leave: id => rpc('leave_match', { p_match: id }),
   submit: (id, seq, visit, finishes) => rpc('submit_visit', { p_match: id, p_seq: seq, p_darts: visit.darts, p_result: visit.result, p_finishes: finishes }),

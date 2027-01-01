@@ -168,6 +168,7 @@ async function play(options) {
   const actions = { ...playActions(() => state, c => perform(match, c), dialog, bind), close };
   view = () => {
     if (!match.game.finished) camera?.setPlayer(match.game.currentPlayer.id);
+    if (match.myID && !match.game.finished && !match.aborted && settings.matchID !== match.id) { settings.matchID = match.id; saveSettings(); }
     state = snapshot(match, camera ? cameraState : null);
     $('#title').textContent = state.title;
     const el = $('#play');
