@@ -42,7 +42,8 @@ where email = 'freund@example.com';
 - Nicht von unten oder oben: Dann liegen Pfeil und Schatten auf einer Linie.
 - Gleichmäßiges Licht, am besten ein Lichtring um die Scheibe.
 - Die Scheibe möglichst groß ins Bild holen. Die App findet sie selbst, du bestätigst nur die Linien.
-- Rot-grüne und rot-blaue Ringe erkennt die App selbst, andere Farben misst du von Hand ein.
+- Die App erkennt Steeldart-Scheiben mit rot-grünen oder rot-blauen Ringen und E-Dart-Scheiben mit blau-roten Feldern.
+  Andere Scheiben misst du von Hand ein und wählst dort die Bauart.
 - Sitzt die 20 falsch, „Zahlen drehen“ tippen. Klappt die Suche nicht, geht es auch von Hand.
 
 ## Zweites Gerät als Anzeige

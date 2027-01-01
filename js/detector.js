@@ -1,4 +1,4 @@
-import { hitAt, alternatives, distanceToWire } from './board.js';
+import { hitAt, alternatives, distanceToWire, boardKind } from './board.js';
 import { Tracker } from './align.js';
 import { refineBoard } from './finder.js';
 
@@ -482,7 +482,7 @@ export class Detector {
     if (this.checked) this.average = new Average(); // danach nur noch ab und zu vergleichen
     if (this.adopt === 'aim') {
       // Erster Durchgang: Lage am Farbmuster der Scheibe nachjustieren, falls die Kamera seit dem Einmessen gewackelt hat.
-      this.tracker = new Tracker(image, (image.rgba && refineBoard(image, H)) || H); // ruhiges Bild als Muster
+      this.tracker = new Tracker(image, (image.rgba && refineBoard(image, H, boardKind())) || H); // ruhiges Bild als Muster
       this.cells = null; this.stillSince = null; this.adopt = 'view';
       return null;
     }
@@ -624,6 +624,6 @@ export class Detector {
       const edge = Math.abs(old[i + 1] - old[i - 1]) + Math.abs(old[i + c] - old[i - c]);
       if (Math.abs(cells[i] - old[i]) > 128 + edge * 0.12) changed++;
     }
-    return changed > 12;
+    return changed > (boardKind() === 'soft' ? 100 : 12); // breite weiße Stege flimmern schon bei leichtem Wackeln
   }
 }

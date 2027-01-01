@@ -1,8 +1,23 @@
 // Scheibe in Millimetern: Ursprung im Bull, x nach rechts, y nach unten, 20 oben.
 // Ein Treffer ist {number, multiplier}; number 0 = daneben, 25 = Bull.
 export const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
-export const R = { bull: 6.35, outer: 15.9, tripleIn: 99, tripleOut: 107, doubleIn: 162, doubleOut: 170, board: 225.5 };
-export const RINGS = [R.bull, R.outer, R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut];
+// Zwei Bauarten. E-Dart-Scheiben (weiche Spitzen, breite Stege) haben etwas andere Ringe; gemessen wird bis zur
+// Stegmitte. Alle Maße beziehen sich auf einen Außenradius von 170, auch wenn eine E-Dart-Scheibe größer ist.
+export const KINDS = {
+  steel: { bull: 6.35, outer: 15.9, tripleIn: 99, tripleOut: 107, doubleIn: 162, doubleOut: 170, board: 225.5 },
+  soft: { bull: 5.5, outer: 18, tripleIn: 95.4, tripleOut: 105.5, doubleIn: 160.3, doubleOut: 170, board: 210 },
+};
+export const R = { ...KINDS.steel };
+export const RINGS = [];
+let kind = 'steel';
+export const boardKind = () => kind;
+// Gilt für alles danach, in der App und im Hintergrund jeweils getrennt.
+export function setBoard(k) {
+  kind = KINDS[k] ? k : 'steel';
+  Object.assign(R, KINDS[kind]);
+  RINGS.splice(0, 6, R.bull, R.outer, R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut);
+}
+setBoard('steel');
 
 export const hit = (number, multiplier = 1) => ({ number, multiplier: number === 0 ? 1 : multiplier });
 export const MISS = hit(0);

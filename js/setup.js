@@ -1,7 +1,7 @@
-import { CAL_ANGLES, CAL_LABELS, RINGS, R, point } from './board.js';
+import { CAL_ANGLES, CAL_LABELS, RINGS, R, point, setBoard } from './board.js';
 import { calibrate, apply } from './homography.js';
 import { settings, saveSettings } from './store.js';
-import { turn } from './camera.js';
+import { turn, turnsOf } from './camera.js';
 
 const AMBER = '#fab840';
 
@@ -38,7 +38,8 @@ function drawNumbers(ctx, m, view, size) {
 // Gibt die Einmessung zurück, oder null für „ohne Kamera".
 export function setupCamera(root, camera) {
   return new Promise(resolve => {
-    let found = null, turns = 0, view = 0; // view steigt bei jedem Wechsel der Ansicht
+    let found = null, turns = 0, board = settings.calibration?.board ?? 'steel', view = 0; // view steigt bei jedem Wechsel der Ansicht
+    camera.prefer = board;
     const done = result => { view++; window.removeEventListener('resize', overlay); resolve(result); };
     const $ = q => root.querySelector(q);
 
@@ -50,6 +51,7 @@ export function setupCamera(root, camera) {
       canvas.width = w * d; canvas.height = canvas.clientHeight * d;
       const cal = found && found.width === width && calibrate(found);
       if (!cal) return;
+      setBoard(found.board);
       const ctx = canvas.getContext('2d'), k = w * d / width, to = p => ({ x: p.x * k, y: p.y * k });
       drawRings(ctx, cal.m, to, 1.2 * d);
       drawNumbers(ctx, cal.m, to, 13 * d);
@@ -72,7 +74,7 @@ export function setupCamera(root, camera) {
       $('#view').prepend(camera.video);
       $('#skip').onclick = () => done(null);
       $('#ok').onclick = () => { settings.calibration = found; saveSettings(); done(found); };
-      $('#turn').onclick = () => { turns = (turns + 1) % 10; found = turn(found, 1); overlay(); };
+      $('#turn').onclick = () => { turns = (turns + 1) % turnsOf(found); found = turn(found, 1); overlay(); };
       $('#manual').onclick = measure;
       if (camera.live) ready(at); else {
         camera.start().then(() => ready(at), e => {
@@ -103,6 +105,7 @@ export function setupCamera(root, camera) {
       while (at === view) {
         const used = turns, hit = await camera.find().catch(e => { if (at === view) warn(e.message); return null; });
         if (at !== view) return;
+        if (hit && hit.board !== board) { board = hit.board; if (turns) { turns = 0; continue; } }
         if (hit && used === turns) { found = turns ? turn(hit, turns) : hit; misses = 0; }
         else if (!hit && ++misses > 3) found = null;
         const cal = found && calibrate(found);
@@ -110,7 +113,7 @@ export function setupCamera(root, camera) {
         $('#text').textContent = cal ? 'Liegen die Linien auf den Drähten und die 20 oben richtig? Dann zieh alle Darts und leg los.'
           : 'Stell das iPhone seitlich versetzt auf, etwa 45° zur Scheibe und auf Höhe des Bulls. Die Scheibe soll das Bild möglichst füllen.';
         $('#ok').disabled = $('#turn').disabled = !cal;
-        warn(cal ? hintFor(cal) : misses > 12 ? 'Ich finde keine Scheibe mit rot-grünen oder rot-blauen Ringen. Geh näher ran, mach mehr Licht oder miss von Hand ein.' : '');
+        warn(cal ? hintFor(cal) : misses > 12 ? 'Ich finde keine Scheibe mit rot-grünen oder rot-blauen Feldern. Geh näher ran, mach mehr Licht oder miss von Hand ein.' : '');
         overlay();
         await new Promise(r => setTimeout(r, 250));
       }
@@ -122,17 +125,21 @@ export function setupCamera(root, camera) {
       view++;
       const start = [found, settings.calibration].find(q => q && q.width === width && q.height === height);
       const c = { x: width / 2, y: height / 2 }, r = Math.min(width, height) * 0.33;
-      const cal = { width, height, zoom: camera.zoom, points: start ? start.points.map(p => ({ ...p })) : CAL_ANGLES.map(a => { const p = point(a, r); return { x: c.x + p.x, y: c.y + p.y }; }) };
+      const cal = { width, height, zoom: camera.zoom, board: start?.board ?? board, points: start ? start.points.map(p => ({ ...p })) : CAL_ANGLES.map(a => { const p = point(a, r); return { x: c.x + p.x, y: c.y + p.y }; }) };
       root.innerHTML = `
         <h1>Punkte auf die Drähte ziehen</h1>
         <p>Jeder Punkt gehört an die Außenkante des Doppelrings, genau auf den Draht zwischen den beiden Zahlen.</p>
+        <div class="seg" id="kind"><button data-kind="steel">Steeldart</button><button data-kind="soft">E-Dart</button></div>
         <div class="view still" style="--r:${width / height}"><canvas id="board"></canvas></div>
         <p class="warn" id="hint"></p>
         <div class="row"><button id="back">Zurück</button><button class="go" id="ok">Fertig</button></div>`;
       const canvas = root.querySelector('#board'), ctx = canvas.getContext('2d'), d = devicePixelRatio;
       let active = -1, from = null;
 
+      root.querySelectorAll('#kind button').forEach(b => { b.onclick = () => { cal.board = b.dataset.kind; paint(); }; });
       function paint() {
+        setBoard(cal.board);
+        root.querySelectorAll('#kind button').forEach(b => b.setAttribute('aria-pressed', b.dataset.kind === cal.board));
         const w = canvas.clientWidth, h = canvas.clientHeight, k = w / width, result = calibrate(cal);
         canvas.width = w * d; canvas.height = h * d;
         ctx.scale(d, d);

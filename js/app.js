@@ -1,4 +1,5 @@
 import { playerStats } from './x01.js';
+import { setBoard } from './board.js';
 import { Camera } from './camera.js';
 import { setupCamera } from './setup.js';
 import { Match } from './match.js';
@@ -145,6 +146,7 @@ async function play(options) {
     if (!calibration) { camera.stop(); camera = null; }
   }
 
+  setBoard(calibration?.board);
   const rules = match.game.rules;
   show(`<div class="bar"><button data-do="leave" aria-label="Spiel verlassen">✕</button><div class="title" id="title"></div><button data-do="pair" class="text">Zweites Gerät</button></div>
     ${camera ? '<div class="cam"><div class="thumb"></div><div class="state" aria-live="polite"></div><button data-do="reread">Neu einlesen</button></div>' : ''}

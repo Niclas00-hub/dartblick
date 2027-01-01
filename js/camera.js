@@ -1,5 +1,5 @@
 import { solve, apply } from './homography.js';
-import { CAL_POINTS } from './board.js';
+import { CAL_POINTS, setBoard } from './board.js';
 import { cropFor } from './crop.js';
 import { turned } from './align.js';
 import { load, save } from './store.js';
@@ -77,15 +77,16 @@ export class Camera {
         finder.onmessage = e => resolve(e.data.found);
         finder.onerror = () => reject(new Error('Die Suche ist fehlgeschlagen.'));
         this.cancelFind = () => resolve(null);
-        finder.postMessage({ type: 'find', pixels, w, h }, [pixels]);
+        finder.postMessage({ type: 'find', pixels, w, h, prefer: this.prefer }, [pixels]);
       });
-      return found && { points: found.points.map(p => ({ x: p.x / k, y: p.y / k })), width, height, zoom: this.zoom };
+      return found && { points: found.points.map(p => ({ x: p.x / k, y: p.y / k })), width, height, zoom: this.zoom, board: found.kind };
     } finally { this.finding = false; }
   }
 
   // calibration wie bei calibrate(); onEvent und onState bekommen die Ergebnisse.
   async detect(calibration, { onEvent, onState }) {
     const run = ++this.run;
+    setBoard(calibration.board);
     this.worker?.terminate();
     const worker = this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
     this.tellPlayer();
@@ -110,7 +111,7 @@ export class Camera {
     // Lange keine Sicht: Vielleicht wurde das Stativ verschoben, dann die Scheibe neu suchen.
     const again = async () => {
       const found = await this.find().catch(() => null);
-      if (!found || run !== this.run || !setup) return;
+      if (!found || run !== this.run || !setup || found.board !== (calibration.board ?? 'steel')) return;
       const next = nearestTurn(found, calibration), size = Math.hypot(next.points[0].x - next.points[2].x, next.points[0].y - next.points[2].y);
       const shift = Math.max(...next.points.map((p, i) => { const q = calibration.points[i], k = next.width / calibration.width; return Math.hypot(p.x - q.x * k, p.y - q.y * k); }));
       if (shift < size * 0.01) return; // steht noch richtig, es war nur jemand davor
@@ -133,7 +134,7 @@ export class Camera {
       if (!setup || setup.width !== width || setup.height !== height) {
         setup = cropFor(calibration, width, height);
         if (!setup) { report('rotated'); return; }
-        worker.postMessage({ type: 'setup', m: setup.m, foot: setup.foot, camHeight: setup.camHeight });
+        worker.postMessage({ type: 'setup', m: setup.m, foot: setup.foot, camHeight: setup.camHeight, board: calibration.board });
       }
       const { x, y, w, h, outW, outH } = setup;
       this.canvas.width = outW; this.canvas.height = outH;
@@ -179,9 +180,11 @@ export class Camera {
   }
 }
 
-// Dreht die Zuordnung der Zahlen um steps * 36°.
+// Dreht die Zuordnung der Zahlen, bis das Farbmuster wieder passt: 36°. Bei E-Dart ist nicht sicher, welche Farbe die
+// 20 hat, darum geht es dort in Schritten von 18°.
+export const turnsOf = calibration => calibration.board === 'soft' ? 20 : 10;
 export function turn(calibration, steps) {
-  const H = turned(solve(CAL_POINTS, calibration.points), steps);
+  const H = turned(solve(CAL_POINTS, calibration.points), steps * 10 / turnsOf(calibration));
   return { ...calibration, points: CAL_POINTS.map(p => apply(H, p.x, p.y)) };
 }
 // Das Farbmuster wiederholt sich alle 36°; nimmt die Drehung, die am besten zur bisherigen Lage passt.
@@ -189,5 +192,5 @@ function nearestTurn(found, before) {
   const c = q => ({ x: (q.points[0].x + q.points[2].x) / 2 / q.width, y: (q.points[0].y + q.points[2].y) / 2 / q.width });
   const dir = q => { const m = c(q); return Math.atan2(q.points[0].y / q.width - m.y, q.points[0].x / q.width - m.x); };
   const want = dir(before);
-  return Array.from({ length: 10 }, (_, k) => turn(found, k)).sort((a, b) => Math.cos(dir(b) - want) - Math.cos(dir(a) - want))[0];
+  return Array.from({ length: turnsOf(found) }, (_, k) => turn(found, k)).sort((a, b) => Math.cos(dir(b) - want) - Math.cos(dir(a) - want))[0];
 }

@@ -80,3 +80,12 @@ test('Nur echte kleine JPEGs werden als Profilbild angezeigt', async () => {
   assert.ok(safeImage('data:image/jpeg;base64,/9j/4AAQ=='));
   for (const s of [null, 5, 'https://x.de/a.jpg', 'data:image/svg+xml;base64,AAAA', 'data:image/jpeg;base64,AA" onerror="x', 'data:image/jpeg;base64,' + 'A'.repeat(20000)]) assert.equal(safeImage(s), null);
 });
+
+test('E-Dart-Scheiben haben eigene Ringmaße', async () => {
+  const { setBoard, boardKind, hitAt, hit, same } = await import('../js/board.js');
+  const p = { x: 0, y: -97 }, q = { x: 0, y: -161 }, b = { x: 17, y: 0 };
+  assert.ok(same(hitAt(p), hit(20)) && same(hitAt(q), hit(20)) && same(hitAt(b), hit(6)));
+  setBoard('soft');
+  assert.ok(same(hitAt(p), hit(20, 3)) && same(hitAt(q), hit(20, 2)) && same(hitAt(b), hit(25)));
+  setBoard('quatsch'); assert.equal(boardKind(), 'steel');
+});

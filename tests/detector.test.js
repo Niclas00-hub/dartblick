@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { Scene, rng, randomDart, colored, shaken } from './scene.js';
 import { cropFor } from '../js/crop.js';
 import { findBoard } from '../js/finder.js';
-import { calibrate, cropped, apply } from '../js/homography.js';
-import { point, hitAt, same, CAL_POINTS } from '../js/board.js';
+import { calibrate, cropped, apply, solve } from '../js/homography.js';
+import { point, hitAt, same, CAL_POINTS, KINDS } from '../js/board.js';
 import { Detector } from '../js/detector.js';
 
 // Kameraposition in mm (rechts, unten, vor der Scheibe) und Brennweite in Pixeln.
@@ -84,6 +84,25 @@ for (const [label, amp] of [['leichtes Wackeln', 4], ['starkes Wackeln', 14]]) t
   }
   console.log(`${label}: richtig ${right}/${all}, mit Vorschlägen ${reach}, übersehen ${missed}, doppelt gemeldet ${wrong}, längster Schritt ${slow | 0} ms`);
   assert.ok(right / all > .7 && wrong === 0);
+});
+
+test('E-Dart-Scheibe mit blauen und roten Feldern wird gefunden', () => {
+  const W = 720, H = 1280, g = rng(4), { soft } = KINDS;
+  const color = (x, y) => {
+    const r = Math.hypot(x, y), a = (Math.atan2(x, -y) * 180 / Math.PI + 369) % 360, i = Math.floor(a / 18), side = r * Math.sin(Math.min(a % 18, 18 - a % 18) * Math.PI / 180);
+    if (r > 210) return [205, 190, 168];
+    if (r > 171.5) return [28, 30, 32];
+    if (Math.min(...[soft.outer, soft.tripleIn, soft.tripleOut, soft.doubleIn, soft.doubleOut].map(q => Math.abs(q - r)), r > soft.outer ? side : 9) < 1.5) return [225, 228, 232];
+    const ring = (r > soft.tripleIn && r < soft.tripleOut) || r > soft.doubleIn, red = r < soft.outer ? r < soft.bull : (i % 2 === 0) === ring;
+    return red ? [130, 48, 50] : [30, 70, 150];
+  };
+  for (const [cam, f] of [[[600, 60, -600], 950], [[-500, 120, -800], 1000], [[150, 80, -900], 1000]]) {
+    const s = new Scene(cam, f, { w: W, h: H }), want = CAL_POINTS.map(p => s.project(p.x, p.y, 0)), inv = solve(want, CAL_POINTS), px = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0, j = 0; y < H; y++) for (let x = 0; x < W; x++, j += 4) { const p = apply(inv, x, y); px.set([...color(p.x, p.y).map(v => v + g.gauss() * 4), 255], j); }
+    const found = findBoard(px, W, H);
+    assert.equal(found?.kind, 'soft');
+    found.points.forEach((p, i) => assert.ok(Math.hypot(p.x - want[i].x, p.y - want[i].y) < 4, `${i}: ${p.x - want[i].x}`));
+  }
 });
 
 test('Stoß ans Stativ: verloren, neu gefunden, weiter', () => {

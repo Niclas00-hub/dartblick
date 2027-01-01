@@ -1,11 +1,15 @@
 import { Detector, toRGB } from './detector.js';
 import { findBoard } from './finder.js';
+import { setBoard } from './board.js';
 
-let detector = null, player = null, known = null;
+let prefer = null, detector = null, player = null, known = null;
 onmessage = ({ data }) => {
   if (data.type === 'find') {
-    postMessage({ found: findBoard(new Uint8ClampedArray(data.pixels), data.w, data.h) });
+    const found = findBoard(new Uint8ClampedArray(data.pixels), data.w, data.h, prefer ?? data.prefer);
+    prefer = found?.kind ?? prefer;
+    postMessage({ found });
   } else if (data.type === 'setup') {
+    setBoard(data.board);
     detector = new Detector(data.m, data.foot, data.camHeight);
     detector.setPlayer(player, known);
   } else if (data.type === 'aim') {

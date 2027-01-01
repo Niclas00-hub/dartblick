@@ -1,5 +1,5 @@
 // Spielansicht. Handy und zweites Gerät zeichnen dieselbe Momentaufnahme.
-import { hit, MISS, label, same } from './board.js';
+import { hit, MISS, label, same, boardKind, setBoard } from './board.js';
 import { playerStats } from './x01.js';
 import { faceSVG, markOf, avatarHTML } from './face.js';
 
@@ -12,7 +12,7 @@ export function snapshot(m, camera) {
   const call = live.waiting ? 'Ein Feld fehlt noch' : p.result === 'bust' ? 'Überworfen' : p.result === 'checkout' ? 'Leg gewonnen!'
     : p.result === 'open' && m.checkout ? m.checkout.map(label).join('  ') : `${p.scored} Punkte`;
   return {
-    visit: g.visits.length, title: `${g.rules.startScore} · Leg ${g.leg + 1}`, legsToWin: g.rules.legsToWin, camera: camera ?? null,
+    board: boardKind(), visit: g.visits.length, title: `${g.rules.startScore} · Leg ${g.leg + 1}`, legsToWin: g.rules.legsToWin, camera: camera ?? null,
     players: g.players.map((pl, i) => {
       const on = i === g.current && !g.finished, s = playerStats([{ game: g }], new Set([pl.id]));
       return { id: pl.id, name: pl.name, on, legs: g.legsWon[i], rest: on && live.entries.length ? p.remaining : g.remaining[i],
@@ -31,6 +31,7 @@ export function snapshot(m, camera) {
 
 // image: Kennung des Spielers -> geprüftes Profilbild oder null
 export function playHTML(s, remote, image = () => null) {
+  setBoard(s.board); // das zweite Gerät zeichnet dieselbe Bauart
   const players = `<div class="players n${Math.min(3, s.players.length)}">${s.players.map(p => `<div class="player ${p.on ? 'on' : ''}">
     <div class="who"><b>${image(p.id) ? avatarHTML(image(p.id), p.name) : ''}<u>${esc(p.name)}</u></b><span>Legs ${p.legs}/${s.legsToWin}<i> · Ø ${one(p.average)}</i></span></div><output>${p.rest}</output>
     <ol class="log" aria-label="Letzte Aufnahmen">${p.visits.map(v => `<li>${v}</li>`).join('') || '<li>–</li>'}</ol>
