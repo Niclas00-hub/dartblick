@@ -3,7 +3,7 @@
 const manual = hit => ({ hit, alternatives: [], certain: true });
 
 export class LiveVisit {
-  constructor(darts = []) { this.entries = darts.map(manual); this.waiting = false; }
+  constructor(darts = []) { this.entries = darts.map(manual); this.waiting = this.pulled = false; }
   get unknown() { return this.entries.some(e => !e.hit); }
   get hits() { const i = this.entries.findIndex(e => !e.hit); return this.entries.slice(0, i < 0 ? 3 : i).map(e => e.hit); }
 
@@ -17,10 +17,11 @@ export class LiveVisit {
   }
   remove(i) { this.entries.splice(i, 1); }
 
-  // Gibt die fertigen Darts zurück, sobald sie gezogen wurden, sonst null.
-  handle(event, game) {
+  // Gibt die fertigen Darts zurück, sobald sie gezogen wurden, sonst null. Ohne auto wartet die Aufnahme auf „Weiter“.
+  handle(event, game, auto = true) {
     if (event.type === 'cleared') {
       if (!this.entries.length) return null;
+      if (!auto) { this.pulled = true; return null; }
       if (this.unknown) { this.waiting = true; return null; }
       return this.finish();
     }
@@ -33,7 +34,7 @@ export class LiveVisit {
   finish() {
     if (this.unknown) return null;
     const darts = this.hits;
-    this.entries = []; this.waiting = false;
+    this.entries = []; this.waiting = this.pulled = false;
     return darts;
   }
 }

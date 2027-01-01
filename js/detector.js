@@ -1,4 +1,4 @@
-import { hitAt, alternatives, distanceToWire, boardKind } from './board.js';
+import { hitAt, alternatives, distanceToWire, boardKind, R } from './board.js';
 import { Tracker } from './align.js';
 import { refineBoard } from './finder.js';
 
@@ -124,7 +124,7 @@ export class Difference {
   // from und to sind Ansichten aus rectify()
   constructor(from, to) {
     const base = relight(from, to), channels = from.u && to.u ? ['l', 'u', 'v'] : ['l'], a = base.l, b = to.l;
-    this.before = a; this.after = b;
+    this.base = base; this.before = a; this.after = b;
     const v = this.values = new Float32Array(N * N), raws = channels.map(() => new Float32Array(N * N));
     channels.forEach((c, k) => { const p = base[c], q = to[c], r = raws[k], f = k ? COLOR : 1; for (let i = 0; i < r.length; i++) if (from.l[i] && b[i]) r[i] = (q[i] - p[i]) * f; });
     this.raw = raws[0];
@@ -187,6 +187,7 @@ export class Difference {
   // Zusammenhängende Gebiete über der Schwelle, kleine Flecken entfallen.
   components(min) {
     const { values: v, threshold: t } = this, seen = new Uint8Array(N * N), kept = [];
+    this.groups = [];
     for (let s = N; s < v.length - N; s++) {
       if (seen[s] || v[s] <= t) continue;
       const group = [s];
@@ -198,7 +199,7 @@ export class Difference {
           if (!seen[j] && v[j] > t) { seen[j] = 1; group.push(j); }
         }
       }
-      if (group.length >= min) for (const i of group) kept.push(i);
+      if (group.length >= min) { this.groups.push(group); for (const i of group) kept.push(i); }
     }
     return kept;
   }
@@ -430,6 +431,73 @@ export function sampleOf(d, bare = d) {
 const cleanAt = (bare, i, level = 0) => bare.smooth[i] < Math.max(BARE, level * 0.4);
 export const gone = ({ at, level }, bare) => at.filter((i, k) => cleanAt(bare, i, level[k])).length >= at.length * 0.65;
 
+// Kommt etwas dazu oder verschwindet es? Gleiche Felder haben überall fast dieselbe Farbe. Das Bild, in dem die Stelle
+// stärker von ihrer Feldfarbe abweicht, ist das mit dem Pfeil.
+const fieldOf = {};
+function fields() {
+  const kind = boardKind();
+  if (fieldOf[kind]) return fieldOf[kind];
+  const f = new Int8Array(N * N).fill(-1);
+  for (let y = 0, i = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
+    const p = toBoard(x, y), q = Math.hypot(p.x, p.y);
+    if (q > R.doubleOut - 2 || q < R.outer + 2 || [R.tripleIn, R.tripleOut, R.doubleIn].some(w => Math.abs(w - q) < 1.8)) continue;
+    const a = (Math.atan2(p.x, -p.y) * 180 / Math.PI + 369) % 360;
+    if (q * Math.sin(Math.min(a % 18, 18 - a % 18) * Math.PI / 180) < 1.8) continue;
+    f[i] = (Math.floor(a / 18) % 2) * 2 + ((q > R.tripleIn && q < R.tripleOut) || q > R.doubleIn ? 1 : 0);
+  }
+  return fieldOf[kind] = f;
+}
+const tileOf = i => ((i / N | 0) * 4 / N | 0) * 4 + ((i % N) * 4 / N | 0);
+// Typische Farbe je Feldart und Bildgegend, ohne die veränderten Stellen
+function typical(view, changed) {
+  const f = fields(), lists = new Map(), out = new Map();
+  for (let y = 1; y < N; y += 4) for (let x = 1; x < N; x += 4) {
+    const i = y * N + x;
+    if (f[i] < 0 || changed[i] || !view.l[i]) continue;
+    const k = f[i] * 16 + tileOf(i);
+    if (!lists.has(k)) lists.set(k, []);
+    lists.get(k).push(i);
+  }
+  const middle = (list, c) => { const q = list.map(i => c[i]).sort((a, b) => a - b); return q[q.length >> 1]; };
+  for (const [k, list] of lists) if (list.length > 10) out.set(k, [middle(list, view.l), view.u ? middle(list, view.u) : 0, view.v ? middle(list, view.v) : 0]);
+  return i => {
+    const e = f[i] < 0 ? null : out.get(f[i] * 16 + tileOf(i));
+    return e ? Math.min(80, Math.abs(view.l[i] - e[0]) + (view.u ? 1.5 * (Math.abs(view.u[i] - e[1]) + Math.abs(view.v[i] - e[2])) : 0)) : null;
+  };
+}
+// Ersetzt in from alle Stellen, an denen dort ein Pfeil steckte und to die freie Scheibe zeigt. null, wenn es keine gibt.
+export function heal(from, to, d) {
+  const changed = new Uint8Array(N * N);
+  for (const i of d.points) changed[i] = 1;
+  const a = typical(from, changed), b = typical(to, changed), gone = [], added = [], open = [];
+  for (const group of d.groups) {
+    let p = 0, q = 0, n = 0;
+    for (const i of group) { if (d.values[i] < 30) continue; const u = a(i), v = b(i); if (u !== null && v !== null) { p += u; q += v; n++; } }
+    const side = n >= 25 ? (q - p) / (p + q) : 0;
+    (side < -0.2 ? gone : side > 0.2 ? added : open).push(group);
+  }
+  if (!gone.length) return null;
+  // Flights über dem Zahlenring lassen sich nicht einzeln beurteilen, sie gehören zum nächsten Pfeil.
+  const reach = (g, list) => {
+    let best = Infinity;
+    for (const o of list) for (let i = 0; i < g.length; i += 9) for (let k = 0; k < o.length; k += 9) best = Math.min(best, Math.hypot(g[i] % N - o[k] % N, (g[i] / N | 0) - (o[k] / N | 0)));
+    return best;
+  };
+  const near = [...gone];
+  for (const g of open) if (reach(g, near) <= reach(g, added)) gone.push(g);
+  // from in das Licht von to umgerechnet, damit die eingesetzten Stellen nicht auffallen
+  const out = { l: Float32Array.from(d.base.l) };
+  if (from.u && to.u) for (const c of ['u', 'v']) out[c] = Float32Array.from(d.base[c] ?? from[c]);
+  for (let i = 0; i < out.l.length; i++) if (!from.l[i]) out.l[i] = 0;
+  for (const i of gone.flat()) for (let y = -3; y <= 3; y++) for (let x = -3; x <= 3; x++) {
+    const k = i + y * N + x;
+    if (k < 0 || k >= out.l.length || !to.l[k]) continue;
+    out.l[k] = to.l[k];
+    if (out.u) { out.u[k] = to.u[k]; out.v[k] = to.v[k]; }
+  }
+  return out;
+}
+
 const MIN_STRONG = 60, MAX_STRONG = 9000, BARE = 24;
 const SETTLE = 0.35, MAX_AREA = 16000, LEFT = 4;
 
@@ -525,7 +593,7 @@ export class Detector {
       if (event) return event;
       if (this.leftSince !== null) { this.checked = false; return null; } // erst klären, was da noch steckt
     }
-    const d = new Difference(this.reference, view);
+    let d = new Difference(this.reference, view);
     if (d.area > MAX_AREA && d.strong > MAX_STRONG) { this.state = 'blocked'; return null; }
     this.state = 'ready';
     if (d.strong < MIN_STRONG) { // nichts, oder nur anderes Licht
@@ -542,6 +610,17 @@ export class Detector {
         return this.stuck.length ? null : this.clear(view);
       }
     } else if (this.unnoticed(d, view)) return this.clear(view);
+    const better = heal(this.reference, view, d);
+    if (better) { // hier ist etwas verschwunden, das ist kein Wurf
+      this.reference = better; d = new Difference(better, view);
+      if (!this.stuck.length) this.empty = better;
+      if (d.strong < MIN_STRONG) {
+        this.failedSince = null;
+        if (!this.stuck.length) return this.clear(view);
+        this.reference = view;
+        return null;
+      }
+    }
     const tip = this.locator.locate(d);
     if (!tip) {
       // Erst melden, wenn es bleibt: Eine Hand oder ein verwackeltes Bild ist gleich wieder weg.
@@ -574,7 +653,14 @@ export class Detector {
   // Sind alle bekannten Darts verschwunden? Jeder wird an seinen eigenen Bildpunkten geprüft,
   // damit Licht und Schatten auf der übrigen Scheibe keine Rolle spielen.
   recheck(view, time, bare = new Difference(this.empty, view)) {
-    if (bare.strong >= MIN_STRONG && !this.stuck.every(p => gone(p, bare))) { this.leftSince = null; return null; }
+    const gap = () => bare.strong >= MIN_STRONG && !this.stuck.every(p => gone(p, bare));
+    let occupied = gap();
+    if (occupied) {
+      // Steckte beim Einlesen noch ein Pfeil? Dann die falsche leere Scheibe ausbessern und neu vergleichen.
+      const better = heal(this.empty, view, bare);
+      if (better) { this.empty = better; bare = new Difference(better, view); occupied = gap(); }
+    }
+    if (occupied) { this.leftSince = null; return null; }
     if (!this.other(bare)) return this.clear(view);
     // Woanders steckt noch ein Pfeil: übersehen und gleich auch gezogen, oder schon der nächste Wurf.
     this.leftSince ??= time;

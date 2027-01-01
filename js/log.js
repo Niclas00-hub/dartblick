@@ -3,7 +3,7 @@ import { label } from './board.js';
 // Merkt sich die letzten Würfe mit Vorher- und Nachher-Bild der Scheibe, damit sich die Erkennung verbessern lässt.
 // Alles bleibt auf dem Handy, bis man es selbst teilt.
 // RUN steigt mit jeder neuen Fassung der Erkennung; Würfe aus älteren Fassungen werden dann verworfen.
-const MAX = 40, SIZE = 580, RUN = 6;
+const MAX = 40, SIZE = 580, RUN = 7;
 const db = new Promise((ok, no) => {
   const r = indexedDB.open('dartblick', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('throws', { keyPath: 'id' });

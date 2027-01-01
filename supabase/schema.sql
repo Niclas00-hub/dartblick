@@ -55,6 +55,12 @@ alter table public.match_players
   add column if not exists gone boolean not null default false;
 alter table public.matches add column if not exists next uuid references public.matches(id) on delete set null;
 
+-- Zum Mitsehen: laufende Aufnahme, Wunsch nach Kamerabildern und die Freigabe der eigenen Kamera
+alter table public.match_players
+  add column if not exists live jsonb,
+  add column if not exists wants boolean not null default false,
+  add column if not exists cam text check (cam is null or cam in ('nein', 'keine') or cam ~ '^[0-9a-f]{32}$');
+
 alter table public.profiles enable row level security;
 alter table public.games enable row level security;
 alter table public.matches enable row level security;
@@ -68,7 +74,7 @@ language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
     'id', m.id, 'code', m.code, 'hostID', m.host, 'status', m.status,
     'startScore', m.start_score, 'doubleOut', m.double_out, 'legsToWin', m.legs,
-    'players', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'ready', mp.ready) order by mp.position)
+    'players', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'ready', mp.ready, 'live', mp.live, 'wants', mp.wants, 'cam', mp.cam) order by mp.position)
        from public.match_players mp join public.profiles p on p.id = mp.player where mp.match_id = m.id), '[]'),
     'next', m.next,
     'nextReady', coalesce((select jsonb_agg(p.name order by mp.position)
@@ -212,6 +218,25 @@ begin
   return public.match_json(p_match);
 end $$;
 
+-- p_darts: bis zu drei {n, m, x, y}; n und m sind leer, solange das Feld unklar ist.
+create or replace function public.set_live(p_match uuid, p_seq int, p_darts jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.require_member(p_match);
+  if jsonb_typeof(p_darts) <> 'array' or jsonb_array_length(p_darts) > 3 then raise exception 'Ungültige Aufnahme.'; end if;
+  update public.match_players set live = jsonb_build_object('seq', p_seq, 'darts', (
+      select coalesce(jsonb_agg(jsonb_build_object('n', (d->>'n')::smallint, 'm', (d->>'m')::smallint, 'x', (d->>'x')::real, 'y', (d->>'y')::real) order by i), '[]')
+      from jsonb_array_elements(p_darts) with ordinality t(d, i)))
+    where match_id = p_match and player = auth.uid();
+end $$;
+
+create or replace function public.set_cam(p_match uuid, p_wants boolean, p_cam text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.require_member(p_match);
+  update public.match_players set wants = p_wants, cam = p_cam where match_id = p_match and player = auth.uid();
+end $$;
+
 create or replace function public.submit_visit(p_match uuid, p_seq int, p_darts jsonb, p_result text, p_finishes boolean) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare m public.matches; n int; total int; cnt int; bad int;
@@ -259,6 +284,7 @@ declare m public.matches;
 begin
   perform public.require_member(p_match);
   select * into m from public.matches where id = p_match for update;
+  update public.match_players set live = null, wants = false, cam = null where match_id = p_match and player = auth.uid();
   if m.status = 'waiting' and m.host <> auth.uid() then
     delete from public.match_players where match_id = p_match and player = auth.uid();
   elsif m.status in ('waiting', 'playing') then
@@ -290,8 +316,8 @@ revoke execute on function public.match_json(uuid), public.require_member(uuid) 
 revoke execute on function public.set_profile(text, text, text, text, text), public.get_profiles(uuid[]), public.save_games(jsonb),
   public.list_games(timestamptz), public.delete_account(), public.create_match(int, boolean, int), public.join_match(text),
   public.start_match(uuid), public.ready_match(uuid), public.rematch(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
-  public.undo_visit(uuid, int), public.leave_match(uuid), public.leaderboard() from public, anon;
+  public.undo_visit(uuid, int), public.set_live(uuid, int, jsonb), public.set_cam(uuid, boolean, text), public.leave_match(uuid), public.leaderboard() from public, anon;
 grant execute on function public.set_profile(text, text, text, text, text), public.get_profiles(uuid[]), public.save_games(jsonb),
   public.list_games(timestamptz), public.delete_account(), public.create_match(int, boolean, int), public.join_match(text),
   public.start_match(uuid), public.ready_match(uuid), public.rematch(uuid), public.get_match(uuid), public.submit_visit(uuid, int, jsonb, text, boolean),
-  public.undo_visit(uuid, int), public.leave_match(uuid), public.leaderboard() to authenticated;
+  public.undo_visit(uuid, int), public.set_live(uuid, int, jsonb), public.set_cam(uuid, boolean, text), public.leave_match(uuid), public.leaderboard() to authenticated;

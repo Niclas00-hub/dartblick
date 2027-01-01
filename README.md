@@ -65,7 +65,16 @@ Die Geräte sprechen direkt und verschlüsselt miteinander (WebRTC). Nur der Ver
 Wackelt die Kamera beim Spielen, rechnet die App das heraus. Wird das Stativ verschoben, sucht sie die Scheibe neu.
 
 Gelbe Darts sind unsicher, darunter stehen die wahrscheinlichsten Alternativen. Sind alle Darts gezogen, wird die
-Aufnahme übernommen. Bouncer sieht die Kamera nicht, sie zählen 0.
+Aufnahme übernommen. Mit „Manuell weiter“ (im Spiel oder auf der Startseite) geht es erst nach dem Tipper auf „Weiter“
+weiter. Bouncer sieht die Kamera nicht, sie zählen 0.
+
+## Online zusehen
+
+Was der andere wirft, erscheint sofort auf der gezeichneten Scheibe und in den Dartfeldern. Über das Kamerasymbol neben der
+Scheibe kannst du zusätzlich seine Live-Kamera ansehen. Er muss zustimmen und kann es jederzeit beenden; solange die eigene
+Kamera gezeigt wird, ist das Symbol rot. Die Freigabe gilt, bis man das Spiel verlässt. Das Bild geht ohne Ton und
+verschlüsselt direkt von Gerät zu Gerät. In manchen Netzen, vor allem über Mobilfunk, kommt so eine Verbindung nicht zustande;
+die Würfe sind dann trotzdem live zu sehen.
 
 ## Erkennung verbessern
 

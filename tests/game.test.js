@@ -89,3 +89,15 @@ test('E-Dart-Scheiben haben eigene Ringmaße', async () => {
   assert.ok(same(hitAt(p), hit(20, 3)) && same(hitAt(q), hit(20, 2)) && same(hitAt(b), hit(25)));
   setBoard('quatsch'); assert.equal(boardKind(), 'steel');
 });
+
+test('Automatisch weiter nach dem Ziehen, auf Wunsch erst mit „Weiter“', async () => {
+  const { LiveVisit } = await import('../js/live.js');
+  const game = new X01([{ id: 'a', name: 'A' }], { startScore: 501, doubleOut: true, legsToWin: 1 }), dart = { type: 'dart', hit: hit(20), alternatives: [], certain: true };
+  const auto = new LiveVisit(), manual = new LiveVisit();
+  for (const v of [auto, manual]) for (let i = 0; i < 3; i++) v.handle(dart, game, v === auto);
+  assert.equal(auto.handle({ type: 'cleared' }, game, true).length, 3);
+  assert.equal(manual.handle({ type: 'cleared' }, game, false), null);
+  assert.ok(manual.pulled && manual.entries.length === 3);
+  assert.equal(manual.finish().length, 3);
+  assert.equal(manual.pulled, false);
+});

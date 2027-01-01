@@ -41,6 +41,7 @@ export class Camera {
     this.stream = stream;
     this.video.srcObject = stream;
     await this.video.play();
+    this.onStream?.();
     if (this.zoom !== 1) await this.setZoom(this.zoom);
   }
   async setZoom(z) {

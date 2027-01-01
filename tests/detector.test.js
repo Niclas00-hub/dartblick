@@ -124,6 +124,19 @@ test('Stoß ans Stativ: verloren, neu gefunden, weiter', () => {
   assert.deepEqual(feed(s.render([], g), bumped, 12, moved).map(e => e.type), ['cleared']);
 });
 
+test('Steckten beim Einlesen noch Darts, wird das Ziehen trotzdem erkannt', () => {
+  const s = new Scene([600, 60, -600], 1400), g = rng(11), crop = cropFor(s.calibration(0, g, 1), s.w, s.h), det = new Detector(crop.m, crop.foot, crop.camHeight);
+  let time = 0;
+  const feed = darts => { const ev = [], img = shaken(s.render(darts, g), s.w, s.h, crop, {}, s.lit); for (let i = 0; i < 24; i++) { time += .11; const e = det.process(img, time); if (e) ev.push(e.type); } return ev; };
+  const at = (x, y) => ({ ...randomDart(g, []), tip: { x, y } }), old = [at(-60, -75), at(30, -110)], next = [at(0, 120), at(90, 20), at(-40, 60)];
+  assert.deepEqual(feed(old), []); // als leere Scheibe eingelesen
+  assert.ok(!feed([]).some(t => t !== 'cleared'));
+  for (let round = 0; round < 2; round++) {
+    for (let i = 1; i <= 3; i++) assert.deepEqual(feed(next.slice(0, i)), ['dart']);
+    assert.deepEqual(feed([]), ['cleared']);
+  }
+});
+
 test('simulierte Aufnahmen mit nachregelnder Belichtung', () => {
   const VISITS = +(process.env.VISITS ?? 5);
   let all = 0, allRight = 0, allReach = 0;

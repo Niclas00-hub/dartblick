@@ -5,6 +5,7 @@ import { setupCamera } from './setup.js';
 import { Match } from './match.js';
 import { esc, one, STATES, snapshot, playHTML, playActions, perform } from './view.js';
 import { Host, Display, newLinkID, qrSVG } from './link.js';
+import { Watcher } from './cam.js';
 import { scan, linkID } from './scan.js';
 import { online, onlineReady } from './online.js';
 import { speak, unlock, speakVia } from './speech.js';
@@ -63,6 +64,7 @@ function home() {
     </div>
     <div class="group">
       <label>Kamera erkennt die Darts<input type="checkbox" data-set="useCamera" ${settings.useCamera ? 'checked' : ''}></label>
+      <label>Nach dem Ziehen automatisch weiter<input type="checkbox" data-set="autoNext" ${settings.autoNext ? 'checked' : ''}></label>
       <label>Punkte ansagen<input type="checkbox" data-set="announce" ${settings.announce ? 'checked' : ''}></label>
     </div>
     <div id="data" class="stack" hidden><button data-do="share"></button><p class="small">Enthält Bilder deiner Scheibe vor und nach den letzten Würfen. Damit lässt sich die Erkennung verbessern. Ohne Teilen bleibt alles auf dem Handy.</p></div>`, {
@@ -117,7 +119,7 @@ function local() {
 async function play(options) {
   unlock();
   show('');
-  let camera = null, view = null;
+  let camera = null, view = null, watcher = null;
   const match = new Match(options, () => view?.());
   // Der Bildschirm bleibt an, solange gespielt wird.
   let wake = null;
@@ -125,7 +127,7 @@ async function play(options) {
   keepAwake();
   document.addEventListener('visibilitychange', keepAwake);
   const close = () => {
-    match.close(); camera?.stop();
+    match.close(); camera?.stop(); watcher?.close(); watcher = null;
     window.screen.orientation?.unlock?.();
     command = null; host?.show(null);
     if (match.myID) { settings.matchID = null; saveSettings(); }
@@ -167,15 +169,20 @@ async function play(options) {
     });
   }
 
+  if (match.myID) { watcher = new Watcher(document.body, () => view()); if (!camera) match.showCam(false); else match.tellCam(); }
   const actions = { ...playActions(() => state, c => perform(match, c), dialog, bind), close };
   view = () => {
+    if (!match.open) return;
     if (!match.game.finished) camera?.setPlayer(match.game.currentPlayer.id);
     if (match.myID && !match.game.finished && !match.aborted && settings.matchID !== match.id) { settings.matchID = match.id; saveSettings(); }
     state = snapshot(match, camera ? cameraState : null);
     $('#title').textContent = state.title;
     const el = $('#play');
-    el.innerHTML = playHTML(state, false, avatarOf);
+    // Zeigt schon ein zweites Gerät das Kamerabild, holt es das Handy nicht noch einmal.
+    watcher?.set(host?.connected ? [] : (state.cams ?? []).map(c => c.cam).filter(Boolean));
+    el.innerHTML = playHTML(host?.connected ? { ...state, cams: null } : state, false, avatarOf, id => watcher?.state(id));
     bind(el, actions);
+    watcher?.place();
     if (host) for (const p of state.players) host.face(p.id, avatarOf(p.id));
     host?.show(state);
   };
@@ -188,9 +195,9 @@ async function play(options) {
 
 // ---------------------------------------------------------------- Zweites Gerät
 
-let host = null, command = null, refresh = null, paired = null;
+let joined = false, host = null, command = null, refresh = null, paired = null;
 function startHost() {
-  host ??= new Host(settings.linkID, { command: c => command?.(c), changed: () => paired?.() });
+  host ??= new Host(settings.linkID, { command: c => command?.(c), changed: () => { paired?.(); if (command && host?.connected !== joined) { joined = host?.connected; refresh?.(); } } });
 }
 speakVia(text => settings.announce && Boolean(host?.say(text)));
 const linkURL = () => `${location.origin}${location.pathname}#anzeige=${settings.linkID}`;
@@ -236,7 +243,7 @@ function display(id) {
   // Bleibt gemerkt: Beim nächsten Start ist das Gerät gleich wieder Anzeige, bis man sie beendet.
   settings.displayID = id; saveSettings();
   if (location.hash) history.replaceState(null, '', location.pathname);
-  let state = null, link = null;
+  let state = null, link = null, watcher = null;
   const faces = new Map();
   // Nach einem Neustart lässt der Browser Sprache erst zu, wenn einmal getippt wurde.
   let allowed = navigator.userActivation?.hasBeenActive ?? false;
@@ -245,7 +252,7 @@ function display(id) {
     link?.setSound(settings.displaySound && allowed);
   };
   const touched = e => { if (allowed || e.target.closest?.('#sound')) return; allowed = true; unlock(); tone(); };
-  const leave = to => { link.close(); document.removeEventListener('click', touched, true); window.speechSynthesis?.cancel(); document.removeEventListener('visibilitychange', keepAwake); wake?.release(); settings.displayID = null; saveSettings(); to(); };
+  const leave = to => { link.close(); watcher.close(); document.removeEventListener('click', touched, true); window.speechSynthesis?.cancel(); document.removeEventListener('visibilitychange', keepAwake); wake?.release(); settings.displayID = null; saveSettings(); to(); };
   show(`<div class="bar"><button data-do="leave" aria-label="Anzeige beenden">✕</button><div class="title" id="title">Dartblick</div>
     <button data-do="install" id="install" class="text" ${installer ? '' : 'hidden'}>App installieren</button><button data-do="sound" id="sound" class="text"></button><div class="state" id="link"></div></div><div id="play"></div>`, {
     install, sound: () => { settings.displaySound = !(settings.displaySound && allowed); allowed = true; saveSettings(); tone(); if (settings.displaySound) speak('Ton an'); else window.speechSynthesis?.cancel(); },
@@ -254,19 +261,23 @@ function display(id) {
   app.className = 'game';
   const actions = { ...playActions(() => state, c => link.send(c), dialog, bind), rescan: () => leave(scanner) };
   let drawn = null;
+  watcher = new Watcher(document.body, () => draw());
   const draw = () => {
     const el = $('#play'), on = link?.connected, cam = state?.camera;
     $('#title').textContent = state?.title ?? 'Dartblick';
     $('#link').textContent = !on ? 'Verbinde …' : cam ? STATES[cam] : 'Verbunden';
     $('#link').dataset.s = !on ? 'blocked' : cam ?? 'ready';
     // Nur neu zeichnen, wenn sich etwas geändert hat, sonst gehen Tipper verloren.
-    const now = JSON.stringify([on, link?.problem, { ...state, camera: null }, state?.players.map(p => faces.get(p.id)?.length)]);
+    const ids = (on && state?.cams || []).map(c => c.cam).filter(Boolean);
+    watcher.set(ids);
+    const now = JSON.stringify([on, link?.problem, ids.map(id => watcher.state(id)), { ...state, camera: null }, state?.players.map(p => faces.get(p.id)?.length)]);
     if (now === drawn) return;
     drawn = now;
-    el.innerHTML = state ? playHTML(state, true, id => faces.get(id) ?? null) : `<div class="call idle">${on ? 'Verbunden. Starte das Spiel auf dem Handy an der Scheibe.' : WHY[link?.problem] ?? (link?.problem ? WHY.network : 'Verbinde mit dem Handy an der Scheibe …')}${!on && link?.problem === 'absent' ? '<button data-do="rescan">Neuen Code scannen</button>' : ''}</div>`;
+    el.innerHTML = state ? playHTML(state, true, id => faces.get(id) ?? null, id => watcher.state(id)) : `<div class="call idle">${on ? 'Verbunden. Starte das Spiel auf dem Handy an der Scheibe.' : WHY[link?.problem] ?? (link?.problem ? WHY.network : 'Verbinde mit dem Handy an der Scheibe …')}${!on && link?.problem === 'absent' ? '<button data-do="rescan">Neuen Code scannen</button>' : ''}</div>`;
     el.classList.toggle('off', !on && Boolean(state));
     if (!on && state) el.querySelectorAll('button').forEach(b => { b.disabled = true; });
     bind(el, actions);
+    watcher.place();
   };
   let wake = null;
   const keepAwake = async () => { if (!document.hidden) wake = await navigator.wakeLock?.request('screen').catch(() => null); };

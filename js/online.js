@@ -88,5 +88,7 @@ export const online = {
   leave: id => rpc('leave_match', { p_match: id }),
   submit: (id, seq, visit, finishes) => rpc('submit_visit', { p_match: id, p_seq: seq, p_darts: visit.darts, p_result: visit.result, p_finishes: finishes }),
   undo: (id, seq) => rpc('undo_visit', { p_match: id, p_seq: seq }),
+  live: (id, seq, darts) => rpc('set_live', { p_match: id, p_seq: seq, p_darts: darts }),
+  cam: (id, wants, cam) => rpc('set_cam', { p_match: id, p_wants: wants, p_cam: cam }),
   leaderboard: () => rpc('leaderboard'),
 };

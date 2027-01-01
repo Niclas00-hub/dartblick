@@ -11,7 +11,7 @@ export const loadScript = (file, name) => libs[name] ??= new Promise((ok, no) =>
   s.onerror = () => { delete libs[name]; s.remove(); no(new Error('Programmteil nicht geladen')); };
   document.head.append(s);
 });
-const options = () => ({ debug: 0, ...window.DARTBLICK_PEER });
+export const options = () => ({ debug: 0, ...window.DARTBLICK_PEER });
 
 class Link {
   constructor(id) { this.id = id; this.open = true; this.links = new Map(); this.beat = setInterval(() => this.tick(), BEAT); this.start(); }

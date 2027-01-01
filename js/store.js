@@ -9,7 +9,7 @@ export function save(name, value) {
 }
 
 export const settings = {
-  name: '', localID: crypto.randomUUID(), onlineID: null, announce: true, useCamera: true,
+  name: '', localID: crypto.randomUUID(), onlineID: null, announce: true, useCamera: true, autoNext: true,
   rules: { startScore: 501, doubleOut: true, legsToWin: 2 }, guests: [], calibration: null, linkID: null, displayID: null, displaySound: true,
   accountID: null, syncedAt: null, profile: { avatar: null, motto: '', darts: '', double: '' }, profileDirty: false, matchID: null,
   ...load('settings', {}),

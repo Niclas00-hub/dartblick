@@ -74,7 +74,18 @@ input[type=checkbox]:checked::after { translate: 20px 0; }
 .n2 .player { flex-direction: column; padding: 8px 10px; text-align: center; }
 .n2 .player output { font-size: clamp(72px, 23vw, 104px); line-height: .92; }
 .log, .player dl { display: none; }
-.faces { flex: 1 1 170px; min-height: 170px; position: relative; }
+.faces { flex: 1 1 150px; min-height: 150px; position: relative; }
+.plate { position: absolute; inset: 0; }
+.faces.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .two .plate { position: relative; }
+.slot { min-width: 0; min-height: 0; border-radius: 12px; background: var(--panel); display: grid; place-items: center; padding: 10px; text-align: center; font-size: 15px; }
+.live { position: absolute; z-index: 1; min-height: 0; padding: 0; border-radius: 12px; overflow: hidden; background: #000; }
+.live video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.live span { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0, 0, 0, .65); font-size: 14px; } .live span::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: #ff5a5c; }
+.live.big { position: fixed; inset: 0; z-index: 5; border-radius: 0; } .live.big video { object-fit: contain; } .live.big span { bottom: max(12px, env(safe-area-inset-bottom)); }
+.camera { position: absolute; top: 0; left: 0; width: 48px; min-height: 48px; padding: 11px; } .camera svg { display: block; width: 26px; height: 26px; }
+.camera.on { background: var(--red); color: #fff; font-size: 13px; } .camera.on svg { margin: -4px auto 0; }
+.ask { display: grid; gap: 10px; padding: 12px; border-radius: 14px; background: var(--panel); } .ask button { background: var(--bg); } .ask .go { background: var(--green); } .ask p { font-size: 15px; color: var(--cream); }
+.auto button { min-height: 40px; font-size: 15px; }
 .face { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .face text { font: 700 24px Score, sans-serif; fill: var(--cream); text-anchor: middle; dominant-baseline: central; }
 .mark circle { fill: #fff; stroke: #000; stroke-width: 1.5; } .mark path { stroke: #fff; stroke-width: 3; } .mark .tag { fill: var(--amber); } .mark text { fill: #17181a; font-size: 21px; }
@@ -85,6 +96,7 @@ input[type=checkbox]:checked::after { translate: 20px 0; }
 .darts > div { display: grid; gap: 6px; }
 .dart { min-height: 92px; padding: 0; font: 700 46px/1 Score, sans-serif; color: var(--dim); }
 .dart.set { background: var(--cream); color: #17181a; } .dart.unsure { background: var(--amber); color: #17181a; } .dart.unknown { background: var(--red); color: #fff; }
+.dart:not(button) { display: grid; place-items: center; border-radius: 12px; background-color: var(--panel); } .dart.set:not(button) { background: var(--cream); } .dart.unknown:not(button) { background: var(--red); }
 .dart:disabled { opacity: .55; }
 .alt { min-height: 44px; padding: 0; }
 
@@ -102,6 +114,7 @@ dialog form, .keys { display: grid; gap: 12px; }
   .game #play { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 14px 18px; }
   .game .players { grid-column: 1; grid-row: 1; min-height: 0; } .game .players.n3 { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); overflow: auto; }
   .game .faces { grid-column: 2; grid-row: 1 / 3; min-height: 0; } .game .end { grid-column: 1; grid-row: 2; }
+  .game .faces.two { grid-template: minmax(0, 1fr) minmax(0, 1fr) / 1fr; }
   .game .call.idle { grid-column: 1 / 3; grid-row: 1 / 3; }
   .game .player { flex-direction: column; justify-content: space-evenly; text-align: center; padding: 10px 14px; }
   .game .player b { font-size: 26px; } .game .player i { display: none; }
